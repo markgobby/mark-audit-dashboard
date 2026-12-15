@@ -1,5 +1,5 @@
 # Project Master · Mark's Audit Dashboard
-_Single source of truth and handover. Last updated 15 Dec 2026 (v1 build)._
+_Single source of truth and handover. Last updated 15 Dec 2026 (v1 live)._
 
 ## Purpose
 One place for Mark Gobby (Health Quality Partnership) to track every audit he works on across two companies, so nothing slips.
@@ -45,14 +45,18 @@ Heads-up: 14 days before an audit's first action (per company).
 3. Is the Finalised report also +14 for Support, or Lead only?
 4. Do Provisional / Midterm / Certification need different templates? Currently one template per company.
 
-## Setup status
-- [ ] Supabase project created, schema run, Mark's user added, sign-ups off
-- [ ] `js/config.js` filled
-- [ ] Repo + Pages live
+## Live setup
+- Site: https://markgobby.github.io/mark-audit-dashboard/ (GitHub Pages, main / root)
+- Repo: github.com/markgobby/mark-audit-dashboard (public; Michael is a collaborator)
+- Supabase: Mark's org "Marks Dashboard", project `mark-audit-dashboard` (ref dpsytpijziztgkervoyv, Sydney). Michael is a Developer member.
+- Free-tier note: Supabase limits free projects per admin across all their orgs, so Mark's projects must be created by Mark.
+- [x] Schema applied, config.js pushed, login + first audit tested live 15 Dec
+- [ ] Mark: sign-ups off, Site URL set (confirm done)
+- [ ] Delete the "test" audit
 - [ ] Open items above confirmed with Mark
 
 ## Next step
-Run setup (README), hand Mark the URL, then walk through the open items with him and adjust templates in Settings.
+Walk Mark through the open items and adjust templates in Settings.
 
 ## Monetisation
 Could become a small SaaS for contract auditors (multi-tenant already: RLS is per user). Would need sign-up, billing and per-user company setup.
