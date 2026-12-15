@@ -5,8 +5,8 @@ import * as db from './store.js';
 const ROLES = { L: 'Lead', S: 'Support', TR: 'Tech Reviewer' };
 const TYPES = ['Provisional', 'Midterm', 'Certification'];
 const DEFAULT_COMPANIES = [
-  { code: 'A', name: 'Company A', colour: '#24407A', heads_up_days: 14, sort: 1 },
-  { code: 'P', name: 'Company P', colour: '#0E8C92', heads_up_days: 14, sort: 2 },
+  { code: 'A', name: 'Company A', colour: '#2E5299', heads_up_days: 14, sort: 1 },
+  { code: 'P', name: 'Company P', colour: '#00949B', heads_up_days: 14, sort: 2 },
 ];
 // [name, kind, anchor, offset days, roles] — read from Mark's sketch; editable per company in Settings.
 const DEFAULT_TEMPLATE = [
@@ -220,11 +220,11 @@ function renderView() {
   if (S.view === 'dashboard') v.innerHTML = dashboardHTML();
   else if (S.view === 'archive') v.innerHTML = archiveHTML();
   else v.innerHTML = settingsHTML();
-  if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCalendar(); }
+  if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCharts(); renderCalendar(); }
 }
 
 function refresh() { // re-render data-driven parts without losing view state
-  if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCalendar(); }
+  if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCharts(); renderCalendar(); }
   else if (S.view === 'archive') $('#view').innerHTML = archiveHTML();
   renderDrawer();
 }
@@ -246,8 +246,11 @@ function dashboardHTML() {
     </section>
     <section class="col-right">
       <div class="metrics" id="metrics"></div>
-      <div class="panel" id="board"></div>
-      <div class="panel cal-panel" id="cal"></div>
+      <div class="charts" id="charts"></div>
+      <div class="lower">
+        <div class="panel" id="board"></div>
+        <div class="panel cal-panel" id="cal"></div>
+      </div>
     </section>
   </div>`;
 }
@@ -313,6 +316,7 @@ function renderMetrics() {
     ['Completed', doneMonth, `this month · ${actsMonth} actions done`, ''],
   ].map(([l, v, s, cls]) => `<div class="metric ${cls}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
+
   const todo = [...overdue, ...open.filter((x) => x.kind === 'dated' && x.due_date === t)].sort((a, b) => a.due_date < b.due_date ? -1 : 1);
   const heads = infos.filter((r) => r.i.headsUp !== null).sort((x, y) => x.i.headsUp - y.i.headsUp);
   const auditOf = (id) => S.audits.find((a) => a.id === id);
@@ -333,6 +337,126 @@ function renderMetrics() {
       </div>
     </div>`;
 }
+
+
+/* ================= Charts ================= */
+const svgNS = 'http://www.w3.org/2000/svg';
+function renderCharts() {
+  const el = $('#charts'); if (!el) return;
+  const t = today();
+  const act = activeAudits().filter((a) => S.filter === 'all' || a.company_id === S.filter);
+  const ids = new Set(act.map((a) => a.id));
+  const cos = S.companies.filter((c) => S.filter === 'all' || c.id === S.filter);
+  const coOfAudit = Object.fromEntries(S.audits.map((a) => [a.id, a.company_id]));
+
+  // 1. Workload: open dated actions per month, next 6 months, stacked by company
+  const months = [...Array(6)].map((_, i) => addMonths(monthStart(t), i));
+  const work = months.map((m) => {
+    const key = m.slice(0, 7);
+    const row = { m };
+    cos.forEach((c) => (row[c.id] = 0));
+    S.actions.forEach((x) => {
+      if (x.done_at || x.kind !== 'dated' || !ids.has(x.audit_id) || x.due_date.slice(0, 7) !== key) return;
+      const cid = coOfAudit[x.audit_id]; if (cid in row) row[cid]++;
+    });
+    row.total = cos.reduce((n, c) => n + row[c.id], 0);
+    return row;
+  });
+  const maxW = Math.max(4, ...work.map((r) => r.total));
+  const W = 420, H = 190, padL = 26, padB = 24, padT = 18, bw = 34, gap = (W - padL - bw * 6) / 6;
+  const y = (v) => (H - padB) - (v / maxW) * (H - padB - padT);
+  const ticks = [0, Math.round(maxW / 2), maxW];
+  let bars = ticks.map((v) => `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${padL - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${v}</text>`).join('');
+  work.forEach((r, i) => {
+    const x = padL + gap / 2 + i * (bw + gap);
+    let base = 0;
+    cos.forEach((c, ci) => {
+      const v = r[c.id]; if (!v) return;
+      const y0 = y(base), y1 = y(base + v), h = Math.max(0, y0 - y1 - (base ? 2 : 0));
+      const top = cos.slice(ci + 1).every((cc) => !r[cc.id]);
+      const rr = top ? 4 : 0;
+      const yTop = y1;
+      bars += top
+        ? `<path d="M${x},${yTop + h} V${yTop + rr} Q${x},${yTop} ${x + rr},${yTop} H${x + bw - rr} Q${x + bw},${yTop} ${x + bw},${yTop + rr} V${yTop + h} Z" fill="${c.colour}" data-tip="${esc(c.name)} · ${fmt(r.m, { day: undefined, month: 'long' })}: ${v} action${v === 1 ? '' : 's'}"/>`
+        : `<rect x="${x}" y="${yTop}" width="${bw}" height="${h}" fill="${c.colour}" data-tip="${esc(c.name)} · ${fmt(r.m, { day: undefined, month: 'long' })}: ${v} action${v === 1 ? '' : 's'}"/>`;
+      base += v;
+    });
+    if (r.total) bars += `<text x="${x + bw / 2}" y="${y(r.total) - 6}" class="val-lbl" text-anchor="middle">${r.total}</text>`;
+    bars += `<text x="${x + bw / 2}" y="${H - 6}" class="ax" text-anchor="middle">${fmt(r.m, { day: undefined, month: 'short' })}</text>`;
+  });
+  const legend = cos.length > 1 ? `<div class="ch-legend">${cos.map((c) => `<span><i style="background:${c.colour}"></i>${esc(c.name)}</span>`).join('')}</div>` : '';
+
+  // 2. Donut: active audits by company
+  const counts = cos.map((c) => ({ c, n: act.filter((a) => a.company_id === c.id).length }));
+  const total = counts.reduce((n, r) => n + r.n, 0);
+  const R = 58, r0 = 40, cx = 75, cy = 75;
+  let ang = -Math.PI / 2, arcs = '';
+  const arc = (a0, a1) => {
+    const p = (a, rad) => [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const [x0, y0] = p(a0, R), [x1, y1] = p(a1, R), [x2, y2] = p(a1, r0), [x3, y3] = p(a0, r0);
+    return `M${x0},${y0} A${R},${R} 0 ${large} 1 ${x1},${y1} L${x2},${y2} A${r0},${r0} 0 ${large} 0 ${x3},${y3} Z`;
+  };
+  if (total) counts.forEach(({ c, n }) => {
+    if (!n) return;
+    const sweep = (n / total) * Math.PI * 2;
+    const gapA = counts.filter((q) => q.n).length > 1 ? 0.03 : 0;
+    const a1 = ang + sweep - gapA;
+    arcs += sweep >= Math.PI * 2 - 0.001
+      ? `<circle cx="${cx}" cy="${cy}" r="${(R + r0) / 2}" fill="none" stroke="${c.colour}" stroke-width="${R - r0}" data-tip="${esc(c.name)}: ${n} audit${n === 1 ? '' : 's'} (100%)"/>`
+      : `<path d="${arc(ang, a1)}" fill="${c.colour}" data-tip="${esc(c.name)}: ${n} audit${n === 1 ? '' : 's'} (${Math.round((n / total) * 100)}%)"/>`;
+    ang += sweep;
+  });
+  else arcs = `<circle cx="${cx}" cy="${cy}" r="${(R + r0) / 2}" fill="none" stroke="var(--line)" stroke-width="${R - r0}"/>`;
+
+  // 3. Audit types: horizontal bars
+  const types = TYPES.map((tp) => ({ tp, n: act.filter((a) => a.audit_type === tp).length }));
+  const maxT = Math.max(1, ...types.map((r) => r.n));
+
+  // 4. On-time gauge: done dated actions completed on or before due date (all audits)
+  const doneDated = S.actions.filter((x) => x.kind === 'dated' && x.done_at && (S.filter === 'all' || coOfAudit[x.audit_id] === S.filter));
+  const onTime = doneDated.filter((x) => x.done_at.slice(0, 10) <= x.due_date).length;
+  const pct = doneDated.length ? Math.round((onTime / doneDated.length) * 100) : null;
+  const gR = 62, gcx = 80, gcy = 78, gw = 14;
+  const gp = (f) => [gcx - gR * Math.cos(Math.PI * f), gcy - gR * Math.sin(Math.PI * f)];
+  const [gx0, gy0] = gp(0), [gx1, gy1] = gp(1), [gxv, gyv] = gp(Math.max(0.001, (pct ?? 0) / 100));
+  const gauge = `
+    <path d="M${gx0},${gy0} A${gR},${gR} 0 0 1 ${gx1},${gy1}" class="g-track" stroke-width="${gw}"/>
+    ${pct !== null ? `<path d="M${gx0},${gy0} A${gR},${gR} 0 0 1 ${gxv},${gyv}" fill="none" stroke="var(--green-3)" stroke-width="${gw}" stroke-linecap="round" data-tip="${onTime} of ${doneDated.length} done actions finished on or before their due date"/>` : ''}
+    <text x="${gcx}" y="${gcy - 8}" text-anchor="middle" class="g-val">${pct === null ? '–' : pct + '%'}</text>`;
+
+  el.innerHTML = `
+    <div class="panel chart wide">
+      <div class="ch-head"><h3>Workload · next 6 months</h3>${legend}</div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Open actions per month for the next six months: ${work.map((r) => `${fmt(r.m, { day: undefined, month: 'short' })} ${r.total}`).join(', ')}">${bars}</svg>
+    </div>
+    <div class="panel chart">
+      <div class="ch-head"><h3>Active by company</h3></div>
+      <div class="donut-wrap">
+        <svg viewBox="0 0 150 150" class="donut" role="img" aria-label="${counts.map((r) => `${r.c.name} ${r.n}`).join(', ')}">${arcs}<text x="75" y="76" text-anchor="middle" class="d-val">${total}</text><text x="75" y="94" text-anchor="middle" class="ax">active</text></svg>
+        <div class="d-legend">${counts.map(({ c, n }) => `<div><i style="background:${c.colour}"></i><span>${esc(c.name)}</span><b>${n}</b></div>`).join('')}</div>
+      </div>
+    </div>
+    <div class="panel chart">
+      <div class="ch-head"><h3>Audit types</h3></div>
+      <div class="hbars">${types.map(({ tp, n }) => `<div class="hb" data-tip="${tp}: ${n} active"><span class="hb-l">${tp}</span><span class="hb-t"><i style="width:${(n / maxT) * 100}%"></i></span><b>${n}</b></div>`).join('')}</div>
+    </div>
+    <div class="panel chart">
+      <div class="ch-head"><h3>On-time rate</h3></div>
+      <svg viewBox="0 0 160 96" class="gauge" role="img" aria-label="On-time rate ${pct === null ? 'no data yet' : pct + ' percent'}">${gauge}</svg>
+      <div class="g-sub">${doneDated.length ? `${onTime} of ${doneDated.length} done on time` : 'Fills in as actions are ticked off'}</div>
+    </div>`;
+}
+
+// Hover tooltip for any [data-tip]
+const tip = document.createElement('div'); tip.id = 'tip'; document.body.appendChild(tip);
+document.addEventListener('mousemove', (e) => {
+  const el = e.target.closest?.('[data-tip]');
+  if (!el) { tip.style.opacity = 0; return; }
+  tip.textContent = el.dataset.tip; tip.style.opacity = 1;
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.transform = `translate(${x}px, ${e.clientY + 14}px)`;
+});
 
 /* ================= Calendar ================= */
 const RANGES = [['W', 'Week'], ['1M', '1 month'], ['3M', '3 months'], ['6M', '6 months'], ['12M', '12 months']];
@@ -378,12 +502,12 @@ function renderCalendar() {
       const d = addDays(gridStart, i), list = ev[d] || [];
       cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 3).map(evHTML).join('')}${list.length > 3 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 3} more</button>` : ''}</div>`;
     }
-    body = `<div class="month">${cells}</div>${dayDetail(ev)}`;
+    body = `<div class="month">${cells}</div>`;
   } else {
     const n = parseInt(range, 10);
     const first = addMonths(monthStart(t), offset * n);
     title = `${fmt(first, { day: undefined, month: 'short', year: 'numeric' })} – ${fmt(addMonths(first, n - 1), { day: undefined, month: 'short', year: 'numeric' })}`;
-    body = `<div class="months">${[...Array(n)].map((_, m) => miniMonth(addMonths(first, m), ev)).join('')}</div>${dayDetail(ev)}`;
+    body = `<div class="months">${[...Array(n)].map((_, m) => miniMonth(addMonths(first, m), ev)).join('')}</div>`;
   }
 
   el.innerHTML = `
@@ -410,11 +534,22 @@ function miniMonth(ms, ev) {
   return `<div class="mini"><h4>${fmt(ms, { day: undefined, month: 'long', year: 'numeric' })}</h4><div class="mini-grid">${cells}</div></div>`;
 }
 
-function dayDetail(ev) {
-  const d = S.cal.pick;
-  if (!d || !ev[d]) return '';
-  return `<div class="day-detail"><h4>${fmtLong(d)}</h4>${ev[d].map(evHTML).join('')}</div>`;
+// Floating popover listing a day's actions, anchored to the clicked day
+function openDayPop(d, anchor) {
+  closeDayPop();
+  const list = calEvents()[d]; if (!list) return;
+  const pop = document.createElement('div');
+  pop.id = 'daypop'; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = `<div class="dp-head"><b>${fmtLong(d)}</b><button class="icon-btn" data-a="closepop" aria-label="Close">✕</button></div>${list.map(evHTML).join('')}`;
+  document.body.appendChild(pop);
+  const r = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let x = r.left + r.width / 2 - pw / 2, y = r.bottom + 6;
+  if (y + ph > innerHeight - 8) y = r.top - ph - 6;
+  pop.style.left = Math.max(8, Math.min(x, innerWidth - pw - 8)) + 'px';
+  pop.style.top = Math.max(8, y) + 'px';
+  S.cal.pick = d;
 }
+function closeDayPop() { document.getElementById('daypop')?.remove(); S.cal.pick = null; }
 
 /* ================= Detail drawer ================= */
 function renderDrawer() {
@@ -693,7 +828,9 @@ async function saveStages(a) {
 
 /* ================= Events ================= */
 document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#daypop') && !e.target.closest('[data-a=pick]')) closeDayPop();
   const el = e.target.closest('[data-a]'); if (!el) return;
+  if (el.closest('#daypop') && el.dataset.a === 'open') closeDayPop();
   const a = el.dataset.a, id = el.dataset.id, v = el.dataset.v;
   const sel = () => S.audits.find((x) => x.id === S.sel);
   try {
@@ -704,9 +841,10 @@ document.addEventListener('click', async (e) => {
       case 'filter': S.filter = v; renderView(); break;
       case 'open': S.sel = id; S.editingDate = null; renderDrawer(); if (S.view === 'dashboard') renderList(); break;
       case 'close': S.sel = null; renderDrawer(); if (S.view === 'dashboard') renderList(); break;
-      case 'range': S.cal.range = v; S.cal.offset = 0; S.cal.pick = null; renderCalendar(); break;
-      case 'calnav': S.cal.offset = v === '0' ? 0 : S.cal.offset + Number(v); S.cal.pick = null; renderCalendar(); break;
-      case 'pick': S.cal.pick = S.cal.pick === el.dataset.d ? null : el.dataset.d; renderCalendar(); break;
+      case 'range': S.cal.range = v; S.cal.offset = 0; closeDayPop(); renderCalendar(); break;
+      case 'calnav': S.cal.offset = v === '0' ? 0 : S.cal.offset + Number(v); closeDayPop(); renderCalendar(); break;
+      case 'pick': if (S.cal.pick === el.dataset.d) closeDayPop(); else openDayPop(el.dataset.d, el); break;
+      case 'closepop': closeDayPop(); break;
       case 'quickdone': el.disabled = true; await setDone(id, true); break;
       case 'done': el.disabled = true; await setDone(id, true, $('#donenote')?.value.trim()); break;
       case 'toggle': { const x = S.actions.find((r) => r.id === id); el.disabled = true; await setDone(id, !x.done_at); break; }
@@ -767,6 +905,7 @@ document.addEventListener('change', async (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (document.getElementById('daypop')) return closeDayPop();
   if ($('#modal-root').innerHTML) closeModal();
   else if (S.editingDate) { S.editingDate = null; renderDrawer(); }
   else if (S.sel) { S.sel = null; renderDrawer(); if (S.view === 'dashboard') renderList(); }
