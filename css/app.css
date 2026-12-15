@@ -410,3 +410,13 @@ input[type=date] { -webkit-appearance: none; appearance: none; min-width: 0; wid
 body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }
 .modal-bg, .drawer, .dr-body, .modal-body, #daypop { overscroll-behavior: contain; }
 .modal-bg { touch-action: none; } .modal { touch-action: auto; }
+
+/* ---------- Detail panel squeezes the dashboard instead of covering it (wide screens) ---------- */
+.dash { transition: margin-right .25s ease; }
+@media (min-width: 1280px) {
+  .drawer { width: 400px; box-shadow: -4px 0 16px rgba(25,60,42,.10); }
+  body.has-drawer .dash { margin-right: 400px; }
+  body.has-drawer .metric .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.has-drawer .metric .val { font-size: 30px; }
+  body.has-drawer .metric .lbl { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

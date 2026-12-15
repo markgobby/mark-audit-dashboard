@@ -555,6 +555,7 @@ function closeDayPop() { document.getElementById('daypop')?.remove(); S.cal.pick
 function renderDrawer() {
   const el = $('#drawer'); if (!el) return;
   const a = S.audits.find((x) => x.id === S.sel);
+  document.body.classList.toggle('has-drawer', !!a);
   if (!a) { el.classList.remove('open'); syncScrollLock(); return; }
   const i = info(a);
   el.style.setProperty('--c', i.c.colour);
