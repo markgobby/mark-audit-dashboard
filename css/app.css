@@ -388,7 +388,7 @@ table.tpl .roles { display: flex; gap: 4px; }
   .week { height: 100%; }
 }
 /* ---------- Phone hardening (iOS Safari) ---------- */
-html, body { max-width: 100%; overflow-x: hidden; }
+html, body { max-width: 100%; overflow-x: clip; }
 .dash > *, .col-right > *, .lower > *, .charts > *, .panel { min-width: 0; }
 input[type=date] { -webkit-appearance: none; appearance: none; min-width: 0; width: 100%; min-height: 40px; display: block; background: #fff; }
 .modal > form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -406,3 +406,7 @@ input[type=date] { -webkit-appearance: none; appearance: none; min-width: 0; wid
   .mday .n { font-size: 10px; min-width: 18px; }
 }
 .donut-wrap { min-width: 0; } .donut { flex: none; width: 45%; }
+
+body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden; }
+.modal-bg, .drawer, .dr-body, .modal-body, #daypop { overscroll-behavior: contain; }
+.modal-bg { touch-action: none; } .modal { touch-action: auto; }

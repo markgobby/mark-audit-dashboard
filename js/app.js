@@ -555,7 +555,7 @@ function closeDayPop() { document.getElementById('daypop')?.remove(); S.cal.pick
 function renderDrawer() {
   const el = $('#drawer'); if (!el) return;
   const a = S.audits.find((x) => x.id === S.sel);
-  if (!a) { el.classList.remove('open'); return; }
+  if (!a) { el.classList.remove('open'); syncScrollLock(); return; }
   const i = info(a);
   el.style.setProperty('--c', i.c.colour);
   const current = i.next || i.nextTick;
@@ -590,6 +590,7 @@ function renderDrawer() {
       </div>
     </div>`;
   el.classList.add('open');
+  syncScrollLock();
   const chk = () => $('#stage-save').classList.toggle('hidden', $('#s1').value === a.stage1 && $('#s2').value === a.stage2);
   $('#s1').oninput = chk; $('#s2').oninput = chk;
 }
@@ -719,11 +720,20 @@ async function saveTemplate(cid) {
 }
 
 /* ================= Modals ================= */
+// Freeze the page behind a modal (and the full-screen drawer on phones). iOS ignores overflow:hidden, so pin the body.
+let lockY = 0;
+function syncScrollLock() {
+  const want = !!$('#modal-root').innerHTML || (S.sel && matchMedia('(max-width: 720px)').matches);
+  const on = document.body.classList.contains('locked');
+  if (want && !on) { lockY = scrollY; document.body.style.top = `-${lockY}px`; document.body.classList.add('locked'); }
+  else if (!want && on) { document.body.classList.remove('locked'); document.body.style.top = ''; scrollTo(0, lockY); }
+}
 function modal(html) {
   $('#modal-root').innerHTML = `<div class="modal-bg" data-a="modalbg"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+  syncScrollLock();
   setTimeout(() => $('#modal-root input:not([type=hidden])')?.focus(), 30);
 }
-function closeModal() { $('#modal-root').innerHTML = ''; }
+function closeModal() { $('#modal-root').innerHTML = ''; syncScrollLock(); }
 
 function openNewAudit() {
   const f = { company_id: S.filter !== 'all' ? S.filter : S.companies[0]?.id, audit_type: 'Certification', role: 'L' };
