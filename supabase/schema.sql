@@ -59,6 +59,9 @@ create index if not exists actions_audit_idx on public.actions (audit_id);
 create index if not exists actions_due_idx   on public.actions (user_id, due_date) where done_at is null;
 create index if not exists audits_user_idx   on public.audits (user_id, archived_at);
 create index if not exists templates_co_idx  on public.templates (company_id, sort);
+create index if not exists audits_company_idx on public.audits (company_id);
+create index if not exists templates_user_idx on public.templates (user_id);
+create index if not exists actions_user_idx on public.actions (user_id);
 
 -- Row-level security: owner-only on every table
 do $$
