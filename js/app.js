@@ -363,7 +363,7 @@ function renderCharts() {
     return row;
   });
   const maxW = Math.max(4, ...work.map((r) => r.total));
-  const W = 420, H = 190, padL = 26, padB = 24, padT = 18, bw = 34, gap = (W - padL - bw * 6) / 6;
+  const W = 420, H = 150, padL = 26, padB = 24, padT = 18, bw = 34, gap = (W - padL - bw * 6) / 6;
   const y = (v) => (H - padB) - (v / maxW) * (H - padB - padT);
   const ticks = [0, Math.round(maxW / 2), maxW];
   let bars = ticks.map((v) => `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${padL - 6}" y="${y(v) + 4}" class="ax" text-anchor="end">${v}</text>`).join('');
@@ -459,7 +459,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 /* ================= Calendar ================= */
-const RANGES = [['W', 'Week'], ['1M', '1 month'], ['3M', '3 months'], ['6M', '6 months'], ['12M', '12 months']];
+const RANGES = [['W', 'Week'], ['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['12M', '12M']];
 
 function calEvents() {
   const ids = new Map(activeAudits().map((a) => [a.id, a]));
@@ -500,9 +500,9 @@ function renderCalendar() {
     let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="dow">${d}</div>`).join('');
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(gridStart, i), list = ev[d] || [];
-      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 3).map(evHTML).join('')}${list.length > 3 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 3} more</button>` : ''}</div>`;
+      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
     }
-    body = `<div class="month">${cells}</div>`;
+    body = `<div class="month" style="grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${cells}</div>`;
   } else {
     const n = parseInt(range, 10);
     const first = addMonths(monthStart(t), offset * n);
