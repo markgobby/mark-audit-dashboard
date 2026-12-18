@@ -2,7 +2,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_ANON_KEY;
-const TABLES = ['companies', 'templates', 'audits', 'actions'];
+const TABLES = ['companies', 'templates', 'audits', 'actions', 'roles', 'audit_types'];
 let sb = null;
 
 export async function init() {
@@ -42,7 +42,7 @@ export async function signOut() {
 }
 
 /* ---------- CRUD ---------- */
-const demoDb = () => JSON.parse(localStorage.getItem('mg_demo_db') || 'null') || Object.fromEntries(TABLES.map(t => [t, []]));
+const demoDb = () => { const d = JSON.parse(localStorage.getItem('mg_demo_db') || 'null') || {}; TABLES.forEach(t => (d[t] ||= [])); return d; };
 const demoSave = (db) => localStorage.setItem('mg_demo_db', JSON.stringify(db));
 
 export async function loadAll() {

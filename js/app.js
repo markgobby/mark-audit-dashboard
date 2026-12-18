@@ -2,8 +2,14 @@
 import * as db from './store.js';
 
 /* ================= Constants & defaults ================= */
-const ROLES = { L: 'Lead', S: 'Support', TR: 'Tech Reviewer' };
-const TYPES = ['Provisional', 'Midterm', 'Certification'];
+const DEFAULT_ROLES = [{ code: 'L', name: 'Lead', sort: 1 }, { code: 'S', name: 'Support', sort: 2 }, { code: 'TR', name: 'Tech Reviewer', sort: 3 }];
+let ROLES = Object.fromEntries(DEFAULT_ROLES.map((r) => [r.code, r.name])); // rebuilt from the roles table on load
+const roleName = (k) => ROLES[k] || k;
+const syncRoles = () => { S.roles.sort((a, b) => a.sort - b.sort); ROLES = Object.fromEntries(S.roles.map((r) => [r.code, r.name])); };
+const PALETTE = ['#7A3E9D', '#C2410C', '#15803D', '#BE185D', '#4D7C0F', '#0369A1'];
+const DEFAULT_TYPES = ['Provisional', 'Midterm', 'Certification'].map((name, i) => ({ name, sort: i + 1 }));
+let TYPES = DEFAULT_TYPES.map((t) => t.name); // rebuilt from the audit_types table on load
+const syncTypes = () => { S.audit_types.sort((a, b) => a.sort - b.sort); TYPES = S.audit_types.map((t) => t.name); };
 const DEFAULT_COMPANIES = [
   { code: 'A', name: 'Company A', colour: '#2E5299', heads_up_days: 14, sort: 1 },
   { code: 'P', name: 'Company P', colour: '#00949B', heads_up_days: 14, sort: 2 },
@@ -50,7 +56,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 
 /* ================= State ================= */
 const S = {
-  companies: [], templates: [], audits: [], actions: [],
+  companies: [], templates: [], audits: [], actions: [], roles: [], audit_types: [],
   view: 'dashboard', sel: null, filter: 'all', q: '', archQ: '',
   cal: { range: '1M', offset: 0, pick: null },
   edit: {},          // settings drafts by company id
@@ -98,8 +104,11 @@ async function boot() {
 async function loadData() {
   try {
     let d = await db.loadAll();
+    if (!d.roles.length) d.roles = await db.insert('roles', DEFAULT_ROLES);
+    if (!d.audit_types.length) d.audit_types = await db.insert('audit_types', DEFAULT_TYPES);
     if (!d.companies.length) { await seed(); d = await db.loadAll(); }
     Object.assign(S, d);
+    syncRoles(); syncTypes();
     S.companies.sort((a, b) => a.sort - b.sort);
     applyCompanyColours();
     renderShell();
@@ -287,7 +296,7 @@ function auditCard(a, i) {
       : `<span class="name">All actions complete</span>`;
   return `
   <button class="audit-card ${S.sel === a.id ? 'sel' : ''}" style="--c:${i.c.colour}" data-a="open" data-id="${a.id}">
-    <div class="ac-top"><span class="co-badge">${esc(i.c.code)}</span><span class="ac-no">${esc(a.audit_no)}</span><span class="ac-meta">${esc(a.audit_type)} · ${ROLES[a.role]}</span></div>
+    <div class="ac-top"><span class="co-badge">${esc(i.c.code)}</span><span class="ac-no">${esc(a.audit_no)}</span><span class="ac-meta">${esc(a.audit_type)} · ${esc(roleName(a.role))}</span></div>
     <div class="ac-next">${nx}</div>
     <div class="progress"><i style="width:${i.pct}%"></i></div>
     <div class="ac-foot"><span>${i.headsUp !== null ? `<span class="headsup">⚑ Heads-up: first action ${i.headsUp === 0 ? 'today' : `in ${i.headsUp}d`}</span>` : `S1 ${fmt(a.stage1)} · S2 ${fmt(a.stage2)}`}</span><span>${i.done}/${i.total}</span></div>
@@ -469,14 +478,18 @@ function calEvents() {
     if (S.filter !== 'all' && ids.get(x.audit_id).company_id !== S.filter) return;
     (map[x.due_date] ||= []).push({ x, a: ids.get(x.audit_id) });
   });
-  Object.values(map).forEach((l) => l.sort((p, q) => (!!p.x.done_at - !!q.x.done_at)));
+  Object.values(map).forEach((l) => l.sort((p, q) => (isS2(q.x) - isS2(p.x)) || (!!p.x.done_at - !!q.x.done_at)));
   return map;
 }
+
+// Stage 2 audit day: highlighted bright yellow across every calendar view
+const isS2 = (x) => x.kind === 'dated' && x.anchor === 'S2' && Number(x.offset_days) === 0;
+const s2Day = (list) => (list || []).some((e) => isS2(e.x)) ? 's2' : '';
 
 function evHTML({ x, a }) {
   const c = co(a.company_id);
   const over = !x.done_at && x.due_date < today();
-  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" title="${esc(c.code)} ${esc(a.audit_no)} · ${esc(x.name)}"><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
+  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''} ${isS2(x) ? 's2' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" title="${esc(c.code)} ${esc(a.audit_no)} · ${esc(x.name)}"><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
 }
 
 function renderCalendar() {
@@ -490,7 +503,7 @@ function renderCalendar() {
     title = `${fmt(start)} – ${fmt(addDays(start, 6), { year: 'numeric' })}`;
     body = `<div class="week">${[...Array(7)].map((_, i) => {
       const d = addDays(start, i);
-      return `<div class="wday ${d === t ? 'today' : ''}"><div class="dh">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b></div>${(ev[d] || []).map(evHTML).join('') || ''}</div>`;
+      return `<div class="wday ${d === t ? 'today' : ''} ${s2Day(ev[d])}"><div class="dh">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b></div>${(ev[d] || []).map(evHTML).join('') || ''}</div>`;
     }).join('')}</div>`;
   } else if (range === '1M') {
     const ms = addMonths(monthStart(t), offset);
@@ -500,7 +513,7 @@ function renderCalendar() {
     let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="dow">${d}</div>`).join('');
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(gridStart, i), list = ev[d] || [];
-      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
+      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${s2Day(list)}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
     }
     body = `<div class="month" style="grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${cells}</div>`;
   } else {
@@ -529,7 +542,7 @@ function miniMonth(ms, ev) {
   cells += '<span class="md blank"></span>'.repeat(lead);
   for (let i = 0; i < days; i++) {
     const d = addDays(ms, i), list = (ev[d] || []).filter((e) => !e.x.done_at);
-    cells += `<button class="md ${list.length ? 'has' : ''} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" ${list.length ? `data-a="pick" data-d="${d}"` : 'tabindex="-1"'}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i style="--c:${colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
+    cells += `<button class="md ${list.length ? 'has' : ''} ${s2Day(ev[d])} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" ${ev[d] ? `data-a="pick" data-d="${d}"` : 'tabindex="-1"'}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i style="--c:${colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
   }
   return `<div class="mini"><h4>${fmt(ms, { day: undefined, month: 'long', year: 'numeric' })}</h4><div class="mini-grid">${cells}</div></div>`;
 }
@@ -562,7 +575,7 @@ function renderDrawer() {
   const current = i.next || i.nextTick;
   el.innerHTML = `
     <div class="dr-head">
-      <div><div class="sub">${esc(i.c.name)}${a.archived_at ? ' · Archived' : ''}</div><h2>${esc(a.audit_no)}</h2><div class="sub">${esc(a.audit_type)} · ${ROLES[a.role]}</div></div>
+      <div><div class="sub">${esc(i.c.name)}${a.archived_at ? ' · Archived' : ''}</div><h2>${esc(a.audit_no)}</h2><div class="sub">${esc(a.audit_type)} · ${esc(roleName(a.role))}</div></div>
       <button class="icon-btn" data-a="close" aria-label="Close">✕</button>
     </div>
     <div class="dr-body">
@@ -624,7 +637,7 @@ function archiveHTML() {
     <div class="panel">
       <div class="panel-head"><input class="search" style="margin:0;flex:1;max-width:320px" id="archsearch" type="search" placeholder="Search audit number…" value="${esc(S.archQ)}"><div class="spacer"></div><span class="muted small">${rows.length} archived</span></div>
       ${rows.length ? `<div style="overflow-x:auto"><table class="arch-table"><thead><tr><th>Audit</th><th>Type</th><th class="hide-sm">Role</th><th class="hide-sm">Stage 1</th><th class="hide-sm">Stage 2</th><th>Archived</th><th></th></tr></thead><tbody>
-        ${rows.map((a) => { const c = co(a.company_id); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${ROLES[a.role]}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${fmt(a.stage2, { year: 'numeric' })}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
+        ${rows.map((a) => { const c = co(a.company_id); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${esc(roleName(a.role))}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${fmt(a.stage2, { year: 'numeric' })}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="empty"><h3>Nothing archived yet</h3><p>Finished audits will land here.</p></div>`}
     </div>
   </div>`;
@@ -648,6 +661,9 @@ function settingsHTML() {
     <h1>Settings</h1>
     <p class="muted">Each company has its own deadline template. Changes apply to audits added from now on; existing audits keep their dates.</p>
     ${S.companies.map(companyCard).join('')}
+    <div class="add-co"><button class="btn btn-green" data-a="addco">+ Add company</button></div>
+    ${rolesPanel()}
+    ${typesPanel()}
     <div class="panel"><div class="panel-head"><h2>Data</h2></div>
       <div class="co-foot" style="padding-top:0">
         <button class="btn" data-a="export">Download backup (JSON)</button>
@@ -658,6 +674,98 @@ function settingsHTML() {
       </div>
     </div>
   </div>`;
+}
+
+function rolesPanel() {
+  const used = (k) => S.audits.some((a) => a.role === k);
+  return `
+  <div class="panel"><div class="panel-head"><h2>Roles</h2></div>
+    <div class="role-list">${S.roles.map((r) => `
+      <div class="role-row"><span class="role-t on">${esc(r.code)}</span><span class="role-name">${esc(r.name)}</span>
+        ${used(r.code) ? '<span class="muted small">In use</span>' : `<button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="delrole" data-id="${r.id}" aria-label="Remove ${esc(r.name)}">✕</button>`}</div>`).join('')}
+    </div>
+    <div class="co-foot"><button class="btn" data-a="addrole">+ Add role</button><span class="muted small">New roles start with no actions ticked. Tick them in each company's “Done by” column.</span></div>
+  </div>`;
+}
+
+function typesPanel() {
+  const used = (n) => S.audits.some((a) => a.audit_type === n);
+  return `
+  <div class="panel"><div class="panel-head"><h2>Audit types</h2></div>
+    <div class="role-list">${S.audit_types.map((t) => `
+      <div class="role-row"><span class="role-name">${esc(t.name)}</span>
+        ${used(t.name) ? '<span class="muted small">In use</span>' : `<button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="deltype" data-id="${t.id}" aria-label="Remove ${esc(t.name)}">✕</button>`}</div>`).join('')}
+    </div>
+    <div class="co-foot"><button class="btn" data-a="addtype">+ Add audit type</button></div>
+  </div>`;
+}
+
+function openAddType() {
+  modal(`
+    <div class="modal-head"><h2>New audit type</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="ntf"><div class="modal-body"><div class="field"><label>Type name</label><input id="nt-name" required maxlength="40" placeholder="e.g. Recertification"></div><div class="form-err" id="nt-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Add type</button></div></form>`);
+  $('#ntf').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#nt-name').value.trim();
+    if (TYPES.some((t) => t.toLowerCase() === name.toLowerCase())) return ($('#nt-err').textContent = `${name} already exists.`);
+    const [row] = await db.insert('audit_types', { name, sort: Math.max(0, ...S.audit_types.map((t) => t.sort)) + 1 });
+    S.audit_types.push(row); syncTypes(); closeModal(); renderView(); toast(`${name} added`);
+  };
+}
+
+function openAddRole() {
+  modal(`
+    <div class="modal-head"><h2>New role</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="nrf"><div class="modal-body"><div class="grid2">
+      <div class="field"><label>Role name</label><input id="nr-name" required maxlength="30" placeholder="e.g. Observer"></div>
+      <div class="field"><label>Short code (1–3 letters)</label><input id="nr-code" required maxlength="3" placeholder="e.g. O" style="text-transform:uppercase"></div>
+    </div><div class="form-err" id="nr-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Add role</button></div></form>`);
+  $('#nr-name').addEventListener('input', (e) => { const c = $('#nr-code'); if (!c.dataset.touched) c.value = e.target.value.trim().slice(0, 1).toUpperCase(); });
+  $('#nr-code').addEventListener('input', (e) => (e.target.dataset.touched = '1'));
+  $('#nrf').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#nr-name').value.trim(), code = $('#nr-code').value.trim().toUpperCase(), err = $('#nr-err');
+    if (!/^[A-Z]{1,3}$/.test(code)) return (err.textContent = 'Code must be 1–3 letters.');
+    if (ROLES[code]) return (err.textContent = `${code} is already used by ${ROLES[code]}.`);
+    const [row] = await db.insert('roles', { code, name, sort: Math.max(0, ...S.roles.map((r) => r.sort)) + 1 });
+    S.roles.push(row); syncRoles(); closeModal(); renderView(); toast(`Role ${name} added`);
+  };
+}
+
+function openAddCompany() {
+  const src = S.companies[0];
+  const colour = PALETTE.find((p) => !S.companies.some((c) => c.colour.toLowerCase() === p.toLowerCase())) || PALETTE[0];
+  modal(`
+    <div class="modal-head"><h2>New company</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="ncf"><div class="modal-body"><div class="grid2">
+      <div class="field"><label>Company name</label><input id="nc-name" required maxlength="40"></div>
+      <div class="field"><label>Short code (1–3 letters)</label><input id="nc-code" required maxlength="3" style="text-transform:uppercase"></div>
+      <div class="field"><label>Colour</label><input id="nc-colour" type="color" value="${colour}"></div>
+      <div class="field"><label>Heads-up days</label><input id="nc-heads" type="number" min="0" max="120" value="${src?.heads_up_days ?? 14}"></div>
+      <div class="full muted small">${src ? `Starts with a copy of ${esc(src.name)}'s deadline template. Adjust it below once added.` : 'Starts with the standard deadline template.'}</div>
+    </div><div class="form-err" id="nc-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Add company</button></div></form>`);
+  $('#nc-name').addEventListener('input', (e) => { const c = $('#nc-code'); if (!c.dataset.touched) c.value = e.target.value.trim().slice(0, 1).toUpperCase(); });
+  $('#nc-code').addEventListener('input', (e) => (e.target.dataset.touched = '1'));
+  $('#ncf').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#nc-name').value.trim(), code = $('#nc-code').value.trim().toUpperCase(), err = $('#nc-err');
+    if (!/^[A-Z]{1,3}$/.test(code)) return (err.textContent = 'Code must be 1–3 letters.');
+    if (S.companies.some((c) => c.code === code)) return (err.textContent = `${code} is already used.`);
+    const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Adding…';
+    try {
+      const [c] = await db.insert('companies', { code, name, colour: $('#nc-colour').value, heads_up_days: Number($('#nc-heads').value) || 0, sort: Math.max(0, ...S.companies.map((x) => x.sort)) + 1 });
+      const base = src ? S.templates.filter((t) => t.company_id === src.id).sort((a, b) => a.sort - b.sort).map(({ name, kind, anchor, offset_days, roles }) => ({ name, kind, anchor, offset_days, roles }))
+        : DEFAULT_TEMPLATE.map(([name, kind, anchor, offset_days, roles]) => ({ name, kind, anchor, offset_days, roles }));
+      const tpl = await db.insert('templates', base.map((t, i) => ({ ...t, company_id: c.id, sort: i + 1 })));
+      S.companies.push(c); S.templates.push(...tpl);
+      applyCompanyColours(); closeModal(); renderView();
+      document.querySelector(`[data-co="${c.id}"]`)?.scrollIntoView({ behavior: 'smooth' });
+      toast(`${name} added`);
+    } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.textContent = 'Add company'; }
+  };
 }
 
 function companyCard(c) {
@@ -679,13 +787,14 @@ function companyCard(c) {
           <td><select data-r="kind"><option value="dated" ${r.kind === 'dated' ? 'selected' : ''}>Dated</option><option value="tick" ${r.kind === 'tick' ? 'selected' : ''}>Tick only</option></select></td>
           <td>${r.kind === 'dated' ? `<select data-r="anchor"><option value="S1" ${r.anchor === 'S1' ? 'selected' : ''}>Stage 1</option><option value="S2" ${r.anchor === 'S2' ? 'selected' : ''}>Stage 2</option></select>` : '<span class="muted">–</span>'}</td>
           <td>${r.kind === 'dated' ? `<input type="number" data-r="offset_days" value="${r.offset_days}">` : ''}</td>
-          <td><div class="roles">${Object.keys(ROLES).map((k) => `<button class="role-t ${r.roles.includes(k) ? 'on' : ''}" data-a="tplrole" data-v="${k}" title="${ROLES[k]}">${k}</button>`).join('')}</div></td>
+          <td><div class="roles">${Object.keys(ROLES).map((k) => `<button class="role-t ${r.roles.includes(k) ? 'on' : ''}" data-a="tplrole" data-v="${k}" title="${esc(ROLES[k])}">${esc(k)}</button>`).join('')}</div></td>
           <td class="when">${r.kind === 'dated' ? `${r.offset_days > 0 ? r.offset_days + 'd after' : r.offset_days < 0 ? -r.offset_days + 'd before' : 'On'} ${r.anchor === 'S1' ? 'S1' : 'S2'}` : 'Any time'}</td>
           <td><button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="tpldel" aria-label="Remove">✕</button></td>
         </tr>`).join('')}
       </tbody></table></div>
     <div class="co-foot">
       <button class="btn" data-a="tpladd">+ Add action</button>
+      ${S.audits.some((a) => a.company_id === c.id) ? '' : `<button class="btn btn-danger" data-a="delco">Delete company</button>`}
       <div class="spacer"></div>
       <button class="btn" data-a="tplreset" ${d.dirty ? '' : 'disabled'}>Discard changes</button>
       <button class="btn btn-green" data-a="tplsave" ${d.dirty ? '' : 'disabled'}>Save ${esc(c.code)}</button>
@@ -737,7 +846,7 @@ function modal(html) {
 function closeModal() { $('#modal-root').innerHTML = ''; syncScrollLock(); }
 
 function openNewAudit() {
-  const f = { company_id: S.filter !== 'all' ? S.filter : S.companies[0]?.id, audit_type: 'Certification', role: 'L' };
+  const f = { company_id: S.filter !== 'all' ? S.filter : S.companies[0]?.id, audit_type: TYPES.includes('Certification') ? 'Certification' : TYPES[0], role: ROLES.L ? 'L' : Object.keys(ROLES)[0] };
   const opt = (k, v, label, extra = '') => `<button type="button" class="opt ${f[k] === v ? 'on' : ''}" data-opt="${k}" data-v="${v}" ${extra}>${label}</button>`;
   const draw = () => {
     modal(`
@@ -745,8 +854,8 @@ function openNewAudit() {
     <form id="naf"><div class="modal-body"><div class="grid2">
       <div class="field full"><label>Company</label><div class="opts">${S.companies.map((c) => opt('company_id', c.id, `${esc(c.code)} · ${esc(c.name)}`, `style="--c:${c.colour}"`)).join('')}</div></div>
       <div class="field full"><label>Audit number</label><input id="na-no" required placeholder="e.g. 24-0153" value="${esc(f.audit_no || '')}"></div>
-      <div class="field full"><label>Audit type</label><div class="opts">${TYPES.map((t) => opt('audit_type', t, t)).join('')}</div></div>
-      <div class="field full"><label>Your role</label><div class="opts">${Object.entries(ROLES).map(([k, l]) => opt('role', k, l)).join('')}</div></div>
+      <div class="field full"><label>Audit type</label><div class="opts">${TYPES.map((t) => opt('audit_type', t, esc(t))).join('')}</div></div>
+      <div class="field full"><label>Your role</label><div class="opts">${Object.entries(ROLES).map(([k, l]) => opt('role', k, esc(l))).join('')}</div></div>
       <div class="field"><label>Stage 1 date</label><input id="na-s1" type="date" required value="${f.stage1 || ''}"></div>
       <div class="field"><label>Stage 2 date</label><input id="na-s2" type="date" required value="${f.stage2 || ''}"></div>
     </div>
@@ -790,7 +899,7 @@ function openEditAudit(a) {
     <div class="modal-head"><h2>Edit ${esc(a.audit_no)}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
     <form id="eaf"><div class="modal-body"><div class="grid2">
       <div class="field"><label>Audit number</label><input id="ea-no" required value="${esc(a.audit_no)}"></div>
-      <div class="field"><label>Audit type</label><select id="ea-type">${TYPES.map((t) => `<option ${a.audit_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>Audit type</label><select id="ea-type">${[...new Set([...TYPES, a.audit_type])].map((t) => `<option ${a.audit_type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
       <div class="field full"><label>Notes</label><textarea id="ea-notes" rows="3">${esc(a.notes || '')}</textarea></div>
       <div class="full muted small">Company and role set which actions exist. To change them, delete and re-add the audit.</div>
     </div><div class="form-err"></div></div>
@@ -865,10 +974,22 @@ document.addEventListener('click', async (e) => {
       case 'restore': { const au = S.audits.find((x) => x.id === id); Object.assign(au, await db.update('audits', au.id, { archived_at: null })); refresh(); toast(`${au.audit_no} restored`); break; }
       case 'editaudit': openEditAudit(sel()); break;
       case 'delaudit': { const au = sel(); confirmModal('Delete audit', `<p>Delete <b>${esc(au.audit_no)}</b> and all its actions? This can't be undone.</p>`, 'Delete', async () => { await db.remove('audits', au.id); S.audits = S.audits.filter((x) => x.id !== au.id); S.actions = S.actions.filter((x) => x.audit_id !== au.id); S.sel = null; refresh(); toast('Audit deleted'); }); break; }
+      case 'addco': openAddCompany(); break;
+      case 'addrole': openAddRole(); break;
+      case 'addtype': openAddType(); break;
+      case 'deltype': { const t = S.audit_types.find((x) => x.id === id); confirmModal('Remove audit type', `<p>Remove <b>${esc(t.name)}</b>?</p>`, 'Remove', async () => {
+        await db.remove('audit_types', t.id); S.audit_types = S.audit_types.filter((x) => x.id !== t.id); syncTypes(); renderView(); toast('Type removed'); }); break; }
+      case 'delrole': { const r = S.roles.find((x) => x.id === id); confirmModal('Remove role', `<p>Remove <b>${esc(r.name)}</b>? It comes off every template too.</p>`, 'Remove', async () => {
+        await db.remove('roles', r.id);
+        for (const t of S.templates.filter((t) => (t.roles || []).includes(r.code))) Object.assign(t, await db.update('templates', t.id, { roles: t.roles.filter((k) => k !== r.code) }));
+        S.roles = S.roles.filter((x) => x.id !== r.id); syncRoles(); S.edit = {}; renderView(); toast('Role removed'); }); break; }
+      case 'delco': { const c = S.companies.find((x) => x.id === el.closest('[data-co]').dataset.co); confirmModal('Delete company', `<p>Delete <b>${esc(c.name)}</b> and its template? This can't be undone.</p>`, 'Delete', async () => {
+        await db.remove('companies', c.id); S.companies = S.companies.filter((x) => x.id !== c.id); S.templates = S.templates.filter((t) => t.company_id !== c.id);
+        if (S.filter === c.id) S.filter = 'all'; delete S.edit[c.id]; renderView(); toast('Company deleted'); }); break; }
       case 'closemodal': closeModal(); break;
       case 'modalbg': if (e.target === el) closeModal(); break;
       case 'export': {
-        const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), companies: S.companies, templates: S.templates, audits: S.audits, actions: S.actions }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), companies: S.companies, roles: S.roles, audit_types: S.audit_types, templates: S.templates, audits: S.audits, actions: S.actions }, null, 2)], { type: 'application/json' });
         const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `audit-backup-${today()}.json` });
         link.click(); URL.revokeObjectURL(link.href); break;
       }
