@@ -148,3 +148,18 @@ alter table public.clients add column if not exists retainer_amount numeric;
 alter table public.clients add column if not exists retainer_hours numeric;
 -- v2.3 billing is per session (client keeps hourly rate + optional retainer)
 alter table public.sessions add column if not exists billing text not null default 'hourly' check (billing in ('hourly','retainer'));
+-- v2.4 feedback
+create table if not exists public.feedback (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  author text, area text not null default 'General',
+  kind text not null default 'Change' check (kind in ('Bug','Change','Idea')),
+  priority text not null default 'Normal' check (priority in ('Low','Normal','High')),
+  body text not null,
+  status text not null default 'outstanding' check (status in ('outstanding','implemented','not_required')),
+  response text, resolved_at timestamptz
+);
+alter table public.feedback enable row level security;
+drop policy if exists owner_all on public.feedback;
+create policy owner_all on public.feedback for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);

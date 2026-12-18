@@ -639,3 +639,29 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
   .cdash #metrics { order: 1; } .cdash .col-left { order: 2; } .cdash #billing { order: 3; } .cdash #cal { order: 4; }
   .cdash .col-right { display: contents; }
 }
+
+/* Feedback tab */
+.fb-form { padding: 16px; display: grid; gap: 12px; }
+.fb-form textarea { width: 100%; }
+.fb-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; }
+.fb-opts label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.fb-foot { display: flex; justify-content: flex-end; }
+.fb-list { padding: 0 16px 16px; display: grid; gap: 10px; }
+.fb-card { border: 1px solid var(--line); border-left: 4px solid var(--amber, #B7791F); border-radius: 10px; padding: 10px 12px; background: var(--card); }
+.fb-card.st-implemented { border-left-color: var(--kind-c); }
+.fb-card.st-not_required { border-left-color: #9AA39E; opacity: .85; }
+.fb-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fb-kind { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #EEF0EE; }
+.fb-kind.k-bug { background: var(--red-bg); color: var(--red); }
+.fb-kind.k-idea { background: var(--tint-a); color: var(--kind-a); }
+.fb-kind.k-change { background: var(--tint-c); color: var(--kind-c); }
+.fb-hi { font-size: 11px; font-weight: 700; color: var(--red); }
+.fb-st { font-size: 12px; font-weight: 700; color: var(--muted); }
+.fb-text { margin: 6px 0 4px; line-height: 1.45; }
+.fb-resp { background: #F5F2E8; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin-top: 6px; }
+.fb-btns { display: flex; gap: 14px; margin-top: 6px; }
+@media (max-width: 720px) { .tabbar { grid-template-columns: repeat(6, 1fr); } .tabbar button { font-size: 10px; } .seg { flex-wrap: wrap; } }
+.fb-form .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-form .opts .opt { flex: 0 0 auto; padding: 7px 12px; }
+.fb-opts { grid-template-columns: 1.6fr 1fr 1fr 1fr; }
+@media (max-width: 980px) { .fb-opts { grid-template-columns: 1fr; } }
