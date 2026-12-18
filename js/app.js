@@ -231,6 +231,7 @@ function openPasswordModal() {
   };
 }
 
+const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /* ================= Shell ================= */
 function renderShell() {
   app.innerHTML = `
@@ -246,13 +247,14 @@ function renderShell() {
   </header>
   <main id="view"></main>
   <aside class="drawer" id="drawer" aria-label="Audit detail"></aside>
-  <button class="fab" data-a="new" aria-label="New audit">+</button>`;
+  <button class="fab" data-a="new" aria-label="New">+</button>
+  <nav class="tabbar">${[['overview', 'Overview', '◎'], ['dashboard', 'Audits', '▤'], ['consult', 'Consulting', '◷'], ['archive', 'Archive', '▣'], ['settings', 'Settings', '⚙']].map(([v, l, i]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
   renderView();
   renderDrawer();
 }
 
 function renderView() {
-  document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
+  document.querySelectorAll('.nav button, .tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view');
   const nb = $('#newbtn'); if (nb) nb.textContent = S.view === 'dashboard' ? '+ New audit' : S.view === 'consult' ? '+ New session' : '+ New';
   if (S.view === 'overview') v.innerHTML = overviewHTML();
@@ -775,7 +777,7 @@ function draftFor(c) {
 function settingsHTML() {
   return `
   <div class="page">
-    <h1>Settings</h1>
+    <div class="set-head"><h1>Settings</h1><button class="btn sm-only" data-a="signout">Sign out</button></div>
     <p class="muted">Each company has its own deadline template. Changes apply to audits added from now on; existing audits keep their dates.</p>
     ${S.companies.map(companyCard).join('')}
     <div class="add-co"><button class="btn btn-green" data-a="addco">+ Add company</button></div>
@@ -1211,6 +1213,13 @@ document.addEventListener('change', async (e) => {
   }
 });
 
+// Click anywhere outside the detail panel closes it (it overlays the page rather than squashing it).
+document.addEventListener('pointerdown', (e) => {
+  if (!S.sel || $('#modal-root').innerHTML || document.getElementById('daypop')) return;
+  if (e.target.closest('#drawer, [data-a=open], [data-a=opens], .top, .tabbar, #tip, .mpop, .toast')) return;
+  S.sel = null; S.editingDate = null; renderDrawer(); if (S.view === 'dashboard') renderList();
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (document.getElementById('daypop')) return closeDayPop();
@@ -1373,7 +1382,7 @@ function renderOverview() {
   const coSplit = `<div class="co-split">${coCounts.map(({ c, list }) => `<div class="cs" style="--c:${c.colour}"><span class="cs-code">${esc(c.code)}</span><span class="cs-n">${list.length}</span></div>`).join('')}</div>`;
   const card = (l, v, sub, cls, p, extra = '') => `<div class="metric ${cls} ${extra}" tabindex="0"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${sub}</div>${p}</div>`;
   $('#ov-metrics').innerHTML = [
-    card('Overdue', overA.length + overS.length, overA.length + overS.length ? `${overA.length} audit · ${overS.length} sessions to log` : 'All on track', overA.length + overS.length ? 'alert' : '',
+    card('Overdue', overA.length + overS.length, overA.length + overS.length ? `${pl(overA.length, 'audit task')} · ${pl(overS.length, 'session')} to log` : 'All on track', overA.length + overS.length ? 'alert' : '',
       pop('Overdue', [...overA.sort((a, b) => a.due_date.localeCompare(b.due_date)).map(auditRow), ...overS.map((s) => sesRow(s, 'log time'))])),
     card('This week', `${Math.round(wl.total / 60)}<small>/${Math.round(wl.cap / 60)}h</small>`, `${wl.pct}% booked`, wl.pct > 100 ? 'alert' : wl.pct >= 80 ? 'warn' : '',
       pop(`Week of ${fmt(mondayOf(t))} · audits ${fmtH(wl.a)} · consulting ${fmtH(wl.s)}`, wkRows)),
@@ -1386,12 +1395,12 @@ function renderOverview() {
   ].join('');
 
   const items = [
-    ...openA.filter((x) => x.due_date <= wkEnd).map((x) => ({ d: x.due_date < t ? t : x.due_date, over: x.due_date < t, k: 'a', x })),
-    ...S.sessions.filter((s) => !s.done_at && s.date <= wkEnd).map((s) => ({ d: s.date < t ? t : s.date, over: s.date < t, k: 's', s })),
-  ].sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : (q.over - p.over) || ((p.s?.start_time || '') < (q.s?.start_time || '') ? -1 : 1)));
+    ...openA.filter((x) => x.due_date <= wkEnd).map((x) => ({ d: x.due_date < t ? '' : x.due_date, over: x.due_date < t, k: 'a', x })),
+    ...S.sessions.filter((s) => !s.done_at && s.date <= wkEnd).map((s) => ({ d: s.date < t ? '' : s.date, over: s.date < t, k: 's', s })),
+  ].map((i) => ({ ...i, raw: i.x ? i.x.due_date : i.s.date })).sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : p.raw < q.raw ? -1 : p.raw > q.raw ? 1 : ((p.s?.start_time || '') < (q.s?.start_time || '') ? -1 : 1)));
   const col = (k, label) => {
     const its = items.filter((i) => i.k === k), days = [...new Set(its.map((i) => i.d))];
-    return `<div class="wk-col wk-${k}"><div class="wk-h">${label}<span class="count">${its.length}</span></div>${days.length ? days.map((d) => `<div class="wk-day">${d === t ? 'Today' : fmt(d, { weekday: 'long' })}</div>` + its.filter((i) => i.d === d).map(weekItem).join('')).join('') : '<div class="none">Nothing this week.</div>'}</div>`;
+    return `<div class="wk-col wk-${k}"><div class="wk-h">${label}<span class="count">${its.length}</span></div>${days.length ? days.map((d) => `<div class="wk-day${d ? '' : ' over'}">${d === '' ? 'Overdue' : d === t ? 'Today' : fmt(d, { weekday: 'long' })}</div>` + its.filter((i) => i.d === d).map(weekItem).join('')).join('') : '<div class="none">Nothing this week.</div>'}</div>`;
   };
   $('#ov-week').innerHTML = `<div class="panel-head"><h2>This week</h2><div class="spacer"></div><span class="muted small">${items.length} to do</span></div>
     <div class="wk-list wk-split">${col('a', 'Audits')}${col('s', 'Consulting')}</div>`;
@@ -1472,8 +1481,8 @@ function renderConsult() {
     ['To log', toLog, toLog ? 'past sessions with no time' : 'All logged', toLog ? 'alert' : ''],
     ['This week', wkS.length, `sessions · ${fmtH(wl.s)} consulting`, ''],
     ['Logged', fmtH(logged), 'billable this month', ''],
-    ['To invoice', fmtH(inv.reduce((n, s) => n + billable(s), 0)), `${inv.length} sessions${amt(inv)}`, inv.length ? 'warn' : ''],
-    ['Unpaid', fmtH(unpaid.reduce((n, s) => n + billable(s), 0)), `${unpaid.length} sessions${amt(unpaid)}`, ''],
+    ['To invoice', fmtH(inv.reduce((n, s) => n + billable(s), 0)), `${pl(inv.length, 'session')}${amt(inv)}`, inv.length ? 'warn' : ''],
+    ['Unpaid', fmtH(unpaid.reduce((n, s) => n + billable(s), 0)), `${pl(unpaid.length, 'session')}${amt(unpaid)}`, ''],
   ].map(([l, v, s, cls]) => `<div class="metric ${cls}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 
   // billing by client: hourly = invoice from logged time; retainer = usage against the monthly retainer, no invoicing
