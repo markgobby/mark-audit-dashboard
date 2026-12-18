@@ -1,5 +1,5 @@
 # Project Master · Mark's Audit Dashboard
-_Single source of truth and handover. Last updated 15 Dec 2026 (v1 live)._
+_Single source of truth and handover. Last updated 18 Dec 2026 (v2: consulting + workload)._
 
 ## Purpose
 One place for Mark Gobby (Health Quality Partnership) to track every audit he works on across two companies, so nothing slips.
@@ -39,7 +39,22 @@ Heads-up: 14 days before an audit's first action (per company).
 - **Metrics:** Overdue (actions), Due this week, Active audits, Awaiting money, Completed this month (archived audits). Action board: today + overdue with quick-tick, heads-up list.
 - **Calendar:** Week / 1 / 3 / 6 / 12 months, prev/next/today, follows the company filter.
 
+## v1.1 (18 Dec)
+- Stage 2 days bright yellow on every calendar view. Stage 2 has a start and optional end date: actions on/before Stage 2 count from its start, actions after count from its end.
+- Settings: add companies (copies first company's template), roles and audit types (removable when unused).
+
+## v2 (18 Dec): Consulting, time tracking, workload
+- **Tabs:** Overview (default) · Audits · Consulting · Archive · Settings. "+ New" asks Audit or Consulting session on Overview.
+- **Consulting:** standalone sessions grouped by client (separate client list). Session types (editable, starting guess, full-day flag): Phone meeting 0.5h, Online meeting - Consult / Clinical / Operational 1h, On-site visit (full day), Education 2h. Each session: name (free text), date, start time, length, prep, follow-up/write-up, travel yes/no + each way.
+- **Logging:** tick off asks session time, prep + write-up, travel (prefilled from plan). Billable = session + prep/write-up; travel shown separately. Billing panel per client: Mark invoiced / Mark paid.
+- **Audit task time:** "Time taken" in hours (15-min steps) when marking done, with Skip time. Ticking from a list opens the same prompt.
+- **Estimates:** median of last 10 logged, per task name + company (audits) or session type + client (consulting). Starting guess (Settings: Est. column on templates, Guess on session types) until 3 are logged. Tasks show est vs took.
+- **Workload:** audit task estimate lands on its due date (overdue lands today). Stage 1 / Stage 2 days and full-day session types block the whole day. Capacity per weekday in Settings (default Mon-Fri 10h = 50h). Days off: tap a calendar day → Mark as day off. Green <80%, amber 80-100%, red >100%.
+- **Overview:** metrics (overdue, this week h/cap, today, to invoice, audit money), 8-week load vs capacity chart, this-week list, combined calendar with each day split: audits left (navy tint), consulting right (purple tint), A/C badges, Stage 2 yellow on the audit half, days off hatched.
+- **Backup before v2:** /mnt/project-files/backups/mark-dashboard-v1.1-2026-12-18.zip (DB had no audits or sessions at the time).
+
 ## Open items (confirm with Mark)
+0. Enter starting guesses for audit tasks (Settings → Est. column) so the workload chart counts audit work from day one.
 1. Sketch role ticks I wasn't sure of: Stage 1 = Lead only? Draft reports = Lead and Support both? (Draft row was heavily scribbled.)
 2. Tech Reviewer: every task on the sketch is X for TR and the TR row was crossed out. Added a placeholder "Technical review" at +10 from Stage 2 so TR audits have a date. Confirm the real offset or remove it.
 3. Is the Finalised report also +14 for Support, or Lead only?

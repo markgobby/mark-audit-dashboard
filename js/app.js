@@ -6,6 +6,8 @@ const DEFAULT_ROLES = [{ code: 'L', name: 'Lead', sort: 1 }, { code: 'S', name: 
 let ROLES = Object.fromEntries(DEFAULT_ROLES.map((r) => [r.code, r.name])); // rebuilt from the roles table on load
 const roleName = (k) => ROLES[k] || k;
 const syncRoles = () => { S.roles.sort((a, b) => a.sort - b.sort); ROLES = Object.fromEntries(S.roles.map((r) => [r.code, r.name])); };
+const DEFAULT_SESSION_TYPES = [['Phone meeting', 30], ['Online meeting - Consult', 60], ['Online meeting - Clinical', 60], ['Online meeting - Operational', 60], ['On-site visit', 480, true], ['Education', 120]]
+  .map(([name, default_min, full_day = false], i) => ({ name, default_min, full_day, sort: i + 1 }));
 const PALETTE = ['#7A3E9D', '#C2410C', '#15803D', '#BE185D', '#4D7C0F', '#0369A1'];
 const DEFAULT_TYPES = ['Provisional', 'Midterm', 'Certification'].map((name, i) => ({ name, sort: i + 1 }));
 let TYPES = DEFAULT_TYPES.map((t) => t.name); // rebuilt from the audit_types table on load
@@ -56,8 +58,8 @@ const $ = (sel, el = document) => el.querySelector(sel);
 
 /* ================= State ================= */
 const S = {
-  companies: [], templates: [], audits: [], actions: [], roles: [], audit_types: [],
-  view: 'dashboard', sel: null, filter: 'all', q: '', archQ: '',
+  companies: [], templates: [], audits: [], actions: [], roles: [], audit_types: [], clients: [], session_types: [], sessions: [], leave_days: [], prefs: null, prefsRows: [],
+  view: 'overview', sel: null, selType: 'audit', filter: 'all', cfilter: 'all', q: '', cq: '', archQ: '',
   cal: { range: '1M', offset: 0, pick: null },
   edit: {},          // settings drafts by company id
   editingDate: null, // action id whose date is being edited
@@ -106,8 +108,12 @@ async function loadData() {
     let d = await db.loadAll();
     if (!d.roles.length) d.roles = await db.insert('roles', DEFAULT_ROLES);
     if (!d.audit_types.length) d.audit_types = await db.insert('audit_types', DEFAULT_TYPES);
+    if (!d.session_types.length) d.session_types = await db.insert('session_types', DEFAULT_SESSION_TYPES);
+    if (!d.prefs.length) d.prefs = await db.insert('prefs', { day_hours: [10, 10, 10, 10, 10, 0, 0] });
+    if (db.DEMO && !d.clients.length) await seedDemoConsulting(d);
     if (!d.companies.length) { await seed(); d = await db.loadAll(); }
     Object.assign(S, d);
+    S.prefs = d.prefs[0]; S.session_types.sort((a, b) => a.sort - b.sort); S.clients.sort((a, b) => a.sort - b.sort);
     syncRoles(); syncTypes();
     S.companies.sort((a, b) => a.sort - b.sort);
     applyCompanyColours();
@@ -144,6 +150,21 @@ async function seedDemoAudits(cos) {
     rows.sort((x, y) => (x.due_date || '9') < (y.due_date || '9') ? -1 : 1).forEach((r, i) => { if (i < doneN) r.done_at = new Date().toISOString(); });
     await db.insert('actions', rows);
   }
+}
+
+async function seedDemoConsulting(d) {
+  const t = today();
+  d.clients = await db.insert('clients', [{ name: 'Riverside Clinic', colour: '#7A3E9D', sort: 1 }, { name: 'Hillview Aged Care', colour: '#C2410C', sort: 2 }]);
+  const ty = (n) => d.session_types.find((x) => x.name === n)?.id ?? null;
+  const rows = [
+    [0, 'Online meeting - Clinical', -8, '10:00', 60, 30, true], [0, 'Online meeting - Clinical', -1, '10:00', 60, 30, false], [1, 'Phone meeting', 0, '14:00', 30, 0, false],
+    [1, 'On-site visit', 3, '08:00', 480, 60, false], [0, 'Education', 5, '13:00', 120, 60, false], [1, 'Online meeting - Operational', 9, '11:00', 60, 15, false],
+  ];
+  d.sessions = await db.insert('sessions', rows.map(([c, n, off, time, len, extra, done]) => ({
+    client_id: d.clients[c].id, type_id: ty(n), title: n, date: addDays(t, off), start_time: time, planned_min: len, prep_min: extra, follow_min: 0,
+    travel: n.startsWith('On-site'), travel_min: n.startsWith('On-site') ? 90 : 0,
+    ...(done ? { actual_min: 75, actual_extra_min: 30, actual_travel_min: 0, done_at: new Date().toISOString() } : {}),
+  })));
 }
 
 function buildActions(audit) {
@@ -216,11 +237,11 @@ function renderShell() {
   <header class="top">
     <div class="brand"><img src="assets/mark.png" alt=""><div class="brand-text"><b>MARK GOBBY</b><span>Audit Dashboard</span></div></div>
     <nav class="nav">
-      ${[['dashboard', 'Dashboard'], ['archive', 'Archive'], ['settings', 'Settings']].map(([v, l]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}">${l}</button>`).join('')}
+      ${[['overview', 'Overview'], ['dashboard', 'Audits'], ['consult', 'Consulting'], ['archive', 'Archive'], ['settings', 'Settings']].map(([v, l]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}">${l}</button>`).join('')}
     </nav>
     <div class="spacer"></div>
     ${db.DEMO ? '<span class="demo-pill">DEMO</span>' : ''}
-    <button class="btn-primary new-btn" data-a="new">+ New audit</button>
+    <button class="btn-primary new-btn" data-a="new" id="newbtn">+ New</button>
     <button class="signout" data-a="signout">Sign out</button>
   </header>
   <main id="view"></main>
@@ -233,15 +254,24 @@ function renderShell() {
 function renderView() {
   document.querySelectorAll('.nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
   const v = $('#view');
-  if (S.view === 'dashboard') v.innerHTML = dashboardHTML();
+  const nb = $('#newbtn'); if (nb) nb.textContent = S.view === 'dashboard' ? '+ New audit' : S.view === 'consult' ? '+ New session' : '+ New';
+  if (S.view === 'overview') v.innerHTML = overviewHTML();
+  else if (S.view === 'dashboard') v.innerHTML = dashboardHTML();
+  else if (S.view === 'consult') v.innerHTML = consultHTML();
   else if (S.view === 'archive') v.innerHTML = archiveHTML();
   else v.innerHTML = settingsHTML();
-  if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCharts(); renderCalendar(); }
+  renderData();
 }
 
-function refresh() { // re-render data-driven parts without losing view state
+function renderData() {
+  if (S.view === 'overview') { const lc = document.querySelector('.load-chart'); if (lc) lc.outerHTML = loadChartHTML(); renderOverview(); renderCalendar(); }
   if (S.view === 'dashboard') { renderList(); renderMetrics(); renderCharts(); renderCalendar(); }
-  else if (S.view === 'archive') $('#view').innerHTML = archiveHTML();
+  if (S.view === 'consult') { renderConsult(); renderCalendar(); }
+}
+function refresh() { // re-render data-driven parts without losing view state
+  renderData();
+  if (S.view === 'archive') $('#view').innerHTML = archiveHTML();
+  if (S.view === 'settings') { const y = scrollY; $('#view').innerHTML = settingsHTML(); scrollTo(0, y); }
   renderDrawer();
 }
 
@@ -475,51 +505,77 @@ document.addEventListener('mousemove', (e) => {
 });
 
 /* ================= Calendar ================= */
+// mode: 'audit' (Audits tab), 'consult' (Consulting tab), 'both' (Overview: each day split in half)
 const RANGES = [['W', 'Week'], ['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['12M', '12M']];
+const calMode = () => (S.view === 'overview' ? 'both' : S.view === 'consult' ? 'consult' : 'audit');
 
-function calEvents() {
-  const ids = new Map(activeAudits().map((a) => [a.id, a]));
+function calEvents(mode = calMode()) {
   const map = {};
-  S.actions.forEach((x) => {
-    if (!x.due_date || !ids.has(x.audit_id)) return;
-    if (S.filter !== 'all' && ids.get(x.audit_id).company_id !== S.filter) return;
-    (map[x.due_date] ||= []).push({ x, a: ids.get(x.audit_id) });
-  });
-  Object.values(map).forEach((l) => l.sort((p, q) => (isS2(q.x) - isS2(p.x)) || (!!p.x.done_at - !!q.x.done_at)));
+  const push = (d, e) => (map[d] ||= []).push(e);
+  if (mode !== 'consult') {
+    const ids = new Map(activeAudits().map((a) => [a.id, a]));
+    S.actions.forEach((x) => {
+      if (!x.due_date || !ids.has(x.audit_id)) return;
+      if (mode === 'audit' && S.filter !== 'all' && ids.get(x.audit_id).company_id !== S.filter) return;
+      push(x.due_date, { k: 'a', x, a: ids.get(x.audit_id) });
+    });
+  }
+  if (mode !== 'audit') {
+    S.sessions.forEach((s) => {
+      if (mode === 'consult' && S.cfilter !== 'all' && s.client_id !== S.cfilter) return;
+      push(s.date, { k: 's', s });
+    });
+  }
+  const done = (e) => (e.k === 'a' ? !!e.x.done_at : !!e.s.done_at);
+  const rank = (e) => (e.k === 'a' ? (isS2(e.x) ? 0 : 1) : 2);
+  Object.values(map).forEach((l) => l.sort((p, q) => (done(p) - done(q)) || (rank(p) - rank(q)) || ((p.s?.start_time || '') < (q.s?.start_time || '') ? -1 : 1)));
   return map;
 }
 
-// Stage 2 audit days (start to end): highlighted bright yellow across every calendar view
+// Stage 2 audit days (start to end): highlighted bright yellow
 const isS2 = (x) => x.kind === 'dated' && x.anchor === 'S2' && Number(x.offset_days) === 0;
 let S2DAYS = new Set();
 function s2Days() {
   const set = new Set();
-  activeAudits().filter((a) => S.filter === 'all' || a.company_id === S.filter).forEach((a) => {
+  if (calMode() === 'consult') return set;
+  activeAudits().filter((a) => calMode() === 'both' || S.filter === 'all' || a.company_id === S.filter).forEach((a) => {
     for (let d = a.stage2, end = a.stage2_end || a.stage2, n = 0; d <= end && n < 60; d = addDays(d, 1), n++) set.add(d);
   });
   return set;
 }
 const s2Day = (d) => (S2DAYS.has(d) ? 's2' : '');
+const isLeave = (d) => S.leave_days.some((l) => l.date === d);
 
-function evHTML({ x, a }) {
-  const c = co(a.company_id);
+function evHTML(e) {
+  if (e.k === 's') {
+    const s = e.s, c = client(s.client_id), over = !s.done_at && s.date < today();
+    return `<button class="ev ses ${s.done_at ? 'done' : ''} ${over ? 'over' : ''}" style="--c:${c.colour}" data-a="opens" data-id="${s.id}" title="${esc(c.name)} · ${esc(s.title)}${s.start_time ? ' · ' + hm(s.start_time) : ''}"><span class="kb c">C</span>${s.start_time ? `<b>${hm(s.start_time)}</b> ` : ''}${esc(s.title)}<span class="ev-no"> · ${esc(c.name)}</span></button>`;
+  }
+  const { x, a } = e, c = co(a.company_id);
   const over = !x.done_at && x.due_date < today();
-  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''} ${isS2(x) ? 's2' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" title="${esc(c.code)} ${esc(a.audit_no)} · ${esc(x.name)}"><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
+  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''} ${isS2(x) ? 's2' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" title="${esc(c.code)} ${esc(a.audit_no)} · ${esc(x.name)}"><span class="kb">A</span><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
+}
+
+function dayCell(d, list, max, split) {
+  if (!split) return list.slice(0, max).map(evHTML).join('') + (list.length > max ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - max} more</button>` : '');
+  const half = (l, cls) => `<div class="half ${cls} ${cls === 'h-a' ? s2Day(d) : ''}">${l.slice(0, max).map(evHTML).join('')}${l.length > max ? `<button class="more" data-a="pick" data-d="${d}">+${l.length - max}</button>` : ''}</div>`;
+  return `<div class="halves">${half(list.filter((e) => e.k === 'a'), 'h-a')}${half(list.filter((e) => e.k === 's'), 'h-c')}</div>`;
 }
 
 function renderCalendar() {
   const el = $('#cal'); if (!el) return;
   const { range, offset } = S.cal;
-  const t = today(), ev = calEvents();
+  const mode = calMode(), split = mode === 'both';
+  const t = today(), ev = calEvents(mode);
   S2DAYS = s2Days();
   let body = '', title = '';
 
   if (range === 'W') {
-    const start = addDays(t, offset * 7);
+    const start = addDays(mondayOf(t), offset * 7);
     title = `${fmt(start)} – ${fmt(addDays(start, 6), { year: 'numeric' })}`;
     body = `<div class="week">${[...Array(7)].map((_, i) => {
       const d = addDays(start, i);
-      return `<div class="wday ${d === t ? 'today' : ''} ${s2Day(d)}"><div class="dh">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b></div>${(ev[d] || []).map(evHTML).join('') || ''}</div>`;
+      return `<div class="wday ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d)} ${isLeave(d) ? 'leave' : ''}"><button class="dh" data-a="pick" data-d="${d}">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b>${isLeave(d) ? '<span class="off">Off</span>' : ''}</button>${dayCell(d, ev[d] || [], 99, split)}</div>`;
     }).join('')}</div>`;
   } else if (range === '1M') {
     const ms = addMonths(monthStart(t), offset);
@@ -529,19 +585,21 @@ function renderCalendar() {
     let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="dow">${d}</div>`).join('');
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(gridStart, i), list = ev[d] || [];
-      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${s2Day(d)}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
+      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d)} ${isLeave(d) ? 'leave' : ''}"><button class="n" data-a="pick" data-d="${d}">${toD(d).getUTCDate()}</button>${isLeave(d) ? '<span class="off">Off</span>' : ''}${dayCell(d, list, split ? 1 : 2, split)}</div>`;
     }
     body = `<div class="month" style="grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${cells}</div>`;
   } else {
     const n = parseInt(range, 10);
     const first = addMonths(monthStart(t), offset * n);
     title = `${fmt(first, { day: undefined, month: 'short', year: 'numeric' })} – ${fmt(addMonths(first, n - 1), { day: undefined, month: 'short', year: 'numeric' })}`;
-    body = `<div class="months">${[...Array(n)].map((_, m) => miniMonth(addMonths(first, m), ev)).join('')}</div>`;
+    body = `<div class="months">${[...Array(n)].map((_, m) => miniMonth(addMonths(first, m), ev, split)).join('')}</div>`;
   }
 
+  const legend = split ? `<div class="cal-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-s2"></i>Stage 2</span><span><i class="lg-off"></i>Day off</span></div>` : '';
+  el.classList.toggle('both', split);
   el.innerHTML = `
     <div class="panel-head">
-      <h2>Calendar</h2>
+      <h2>${split ? 'Calendar' : mode === 'consult' ? 'Sessions' : 'Calendar'}</h2>
       <div class="seg">${RANGES.map(([k, l]) => `<button class="${range === k ? 'on' : ''}" data-a="range" data-v="${k}">${l}</button>`).join('')}</div>
       <div class="spacer"></div>
       <span class="cal-title">${title}</span>
@@ -549,27 +607,34 @@ function renderCalendar() {
       <button class="btn" data-a="calnav" data-v="0">Today</button>
       <button class="icon-btn" data-a="calnav" data-v="1" aria-label="Next">›</button>
     </div>
+    ${legend}
     <div class="cal-body">${body}</div>`;
 }
 
-function miniMonth(ms, ev) {
+function miniMonth(ms, ev, split) {
   const lead = (toD(ms).getUTCDay() + 6) % 7, days = diff(addMonths(ms, 1), ms), t = today();
   let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<div class="dow">${d}</div>`).join('');
   cells += '<span class="md blank"></span>'.repeat(lead);
   for (let i = 0; i < days; i++) {
-    const d = addDays(ms, i), list = (ev[d] || []).filter((e) => !e.x.done_at);
-    cells += `<button class="md ${list.length ? 'has' : ''} ${s2Day(d)} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" ${ev[d] ? `data-a="pick" data-d="${d}"` : 'tabindex="-1"'}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i style="--c:${colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
+    const d = addDays(ms, i), list = (ev[d] || []).filter((e) => !(e.k === 'a' ? e.x.done_at : e.s.done_at));
+    const hasA = list.some((e) => e.k === 'a'), hasC = list.some((e) => e.k === 's');
+    const shade = split ? `${hasA ? 'sa' : ''} ${hasC ? 'sc' : ''} ${hasA && S2DAYS.has(d) ? 'sa2' : ''}` : s2Day(d);
+    cells += `<button class="md ${list.length ? 'has' : ''} ${shade} ${isLeave(d) ? 'leave' : ''} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" data-a="pick" data-d="${d}">${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i class="${e.k === 's' ? 'sq' : ''}" style="--c:${e.k === 's' ? client(e.s.client_id).colour : colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
   }
   return `<div class="mini"><h4>${fmt(ms, { day: undefined, month: 'long', year: 'numeric' })}</h4><div class="mini-grid">${cells}</div></div>`;
 }
 
-// Floating popover listing a day's actions, anchored to the clicked day
+// Floating popover: a day's items, its workload, and a day-off toggle
 function openDayPop(d, anchor) {
   closeDayPop();
-  const list = calEvents()[d]; if (!list) return;
+  const list = calEvents()[d] || [];
+  const ld = loadByDay().get(d), cap = dayCap(d);
   const pop = document.createElement('div');
   pop.id = 'daypop'; pop.setAttribute('role', 'dialog');
-  pop.innerHTML = `<div class="dp-head"><b>${fmtLong(d)}</b><button class="icon-btn" data-a="closepop" aria-label="Close">✕</button></div>${list.map(evHTML).join('')}`;
+  pop.innerHTML = `<div class="dp-head"><b>${fmtLong(d)}</b><button class="icon-btn" data-a="closepop" aria-label="Close">✕</button></div>
+    <div class="dp-load"><span>${ld ? fmtH(ld.total) : '0h'} booked</span><span class="muted">of ${fmtH(cap)}</span></div>
+    ${list.length ? list.map(evHTML).join('') : '<div class="muted small" style="padding:4px 0 8px">Nothing on.</div>'}
+    <button class="btn dp-off" data-a="leave" data-d="${d}">${isLeave(d) ? 'Remove day off' : 'Mark as day off'}</button>`;
   document.body.appendChild(pop);
   const r = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
   let x = r.left + r.width / 2 - pw / 2, y = r.bottom + 6;
@@ -583,6 +648,7 @@ function closeDayPop() { document.getElementById('daypop')?.remove(); S.cal.pick
 /* ================= Detail drawer ================= */
 function renderDrawer() {
   const el = $('#drawer'); if (!el) return;
+  if (S.selType === 'session') return renderSessionDrawer(el);
   const a = S.audits.find((x) => x.id === S.sel);
   document.body.classList.toggle('has-drawer', !!a);
   if (!a) { el.classList.remove('open'); syncScrollLock(); return; }
@@ -607,8 +673,9 @@ function renderDrawer() {
           <div class="lbl">${i.next ? 'Next action' : 'To tick off'}</div>
           <div class="nm"><span>${esc(current.name)}</span>${current.due_date ? `<span class="due ${dueClass(current.due_date)}">${rel(current.due_date)}</span>` : ''}</div>
           ${current.due_date ? `<div class="muted small">${fmtLong(current.due_date)}</div>` : ''}
+          ${current.kind === 'dated' ? (() => { const e = estAction(current.name, a.company_id); return `<div class="time-row"><div class="field"><label>Time taken (hours)</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div><span class="muted small">${esc(estLabel(e))}</span></div>`; })() : ''}
           <textarea id="donenote" placeholder="Optional note…"></textarea>
-          <button class="btn btn-green" data-a="done" data-id="${current.id}">✓ Mark done</button>
+          <div class="done-btns">${current.kind === 'dated' ? `<button class="btn" data-a="skipdone" data-id="${current.id}">Skip time</button>` : ''}<button class="btn btn-green" data-a="done" data-id="${current.id}">✓ Mark done</button></div>
         </div>` : `<div class="done-box">All actions complete${a.archived_at ? ' · archived' : ''}</div>`}
       <div class="steps"><h3>All actions</h3>
         ${i.acts.map((x) => stepHTML(x, current)).join('')}
@@ -639,7 +706,7 @@ function stepHTML(x, current) {
   return `
     <div class="step ${isDone ? 'is-done' : ''} ${current && current.id === x.id ? 'is-next' : ''}">
       <button class="chk" data-a="toggle" data-id="${x.id}" aria-label="${isDone ? 'Undo' : 'Mark done'}: ${esc(x.name)}">${isDone ? '✓' : ''}</button>
-      <div><div class="s-name">${esc(x.name)}</div><div class="s-sub">${isDone ? `Done ${fmt(x.done_at.slice(0, 10))}` : src}</div>${x.note ? `<div class="s-note">${esc(x.note)}</div>` : ''}</div>
+      <div><div class="s-name">${esc(x.name)}</div><div class="s-sub">${isDone ? `Done ${fmt(x.done_at.slice(0, 10))}${x.time_min != null ? ` · took ${fmtH(x.time_min)}` : ''}${x.kind === 'dated' ? (() => { const e = estAction(x.name, S.audits.find((a) => a.id === x.audit_id)?.company_id); return e.min ? ` (est ${fmtH(e.min)})` : ''; })() : ''}` : `${src}${x.kind === 'dated' ? (() => { const e = estAction(x.name, S.audits.find((a) => a.id === x.audit_id)?.company_id); return e.min ? ` · est ${fmtH(e.min)}` : ''; })() : ''}`}</div>${x.note ? `<div class="s-note">${esc(x.note)}</div>` : ''}</div>
       <div>${date}</div>
     </div>`;
 }
@@ -679,6 +746,9 @@ function settingsHTML() {
     <p class="muted">Each company has its own deadline template. Changes apply to audits added from now on; existing audits keep their dates.</p>
     ${S.companies.map(companyCard).join('')}
     <div class="add-co"><button class="btn btn-green" data-a="addco">+ Add company</button></div>
+    <h1 style="margin-top:28px">Consulting and workload</h1>
+    ${consultSettingsHTML()}
+    <h1 style="margin-top:28px">Audit lists</h1>
     ${rolesPanel()}
     ${typesPanel()}
     <div class="panel"><div class="panel-head"><h2>Data</h2></div>
@@ -796,7 +866,7 @@ function companyCard(c) {
       <div class="field"><label>Heads-up (days before first action)</label><input type="number" min="0" max="120" data-f="heads_up_days" value="${d.co.heads_up_days}"></div>
     </div>
     <div class="tpl-wrap"><table class="tpl">
-      <thead><tr><th></th><th>Action</th><th>Type</th><th>From</th><th>Days</th><th>Done by</th><th class="when">Lands</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Action</th><th>Type</th><th>From</th><th>Days</th><th>Done by</th><th title="Mark's starting guess, used until 3 are logged">Est. (h)</th><th class="when">Lands</th><th></th></tr></thead>
       <tbody>${d.rows.map((r, idx) => `
         <tr data-row="${idx}">
           <td style="white-space:nowrap"><button class="icon-btn" style="width:26px;height:26px" data-a="tplmove" data-v="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button> <button class="icon-btn" style="width:26px;height:26px" data-a="tplmove" data-v="1" ${idx === d.rows.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></td>
@@ -805,6 +875,7 @@ function companyCard(c) {
           <td>${r.kind === 'dated' ? `<select data-r="anchor"><option value="S1" ${r.anchor === 'S1' ? 'selected' : ''}>Stage 1</option><option value="S2" ${r.anchor === 'S2' ? 'selected' : ''}>Stage 2</option></select>` : '<span class="muted">–</span>'}</td>
           <td>${r.kind === 'dated' ? `<input type="number" data-r="offset_days" value="${r.offset_days}">` : ''}</td>
           <td><div class="roles">${Object.keys(ROLES).map((k) => `<button class="role-t ${r.roles.includes(k) ? 'on' : ''}" data-a="tplrole" data-v="${k}" title="${esc(ROLES[k])}">${esc(k)}</button>`).join('')}</div></td>
+          <td>${r.kind === 'dated' ? `<input type="number" step="0.25" min="0" class="est-in" data-r="est_h" value="${r.est_h ?? toHrs(r.est_min)}">` : ''}</td>
           <td class="when">${r.kind === 'dated' ? `${r.offset_days > 0 ? r.offset_days + 'd after' : r.offset_days < 0 ? -r.offset_days + 'd before' : 'On'} ${r.anchor === 'S1' ? 'S1' : 'S2'}` : 'Any time'}</td>
           <td><button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="tpldel" aria-label="Remove">✕</button></td>
         </tr>`).join('')}
@@ -833,7 +904,7 @@ async function saveTemplate(cid) {
   const keep = new Set(d.rows.filter((r) => r.id).map((r) => r.id));
   for (const t of existing) if (!keep.has(t.id)) await db.remove('templates', t.id);
   for (const [i, r] of d.rows.entries()) {
-    const row = { name: r.name.trim(), kind: r.kind, anchor: r.anchor || 'S1', offset_days: Number(r.offset_days) || 0, roles: r.roles, sort: i + 1 };
+    const row = { name: r.name.trim(), kind: r.kind, anchor: r.anchor || 'S1', offset_days: Number(r.offset_days) || 0, roles: r.roles, sort: i + 1, est_min: r.est_h !== undefined ? toMin(r.est_h) : (r.est_min ?? null) };
     if (r.id) await db.update('templates', r.id, row);
     else await db.insert('templates', { ...row, company_id: cid });
   }
@@ -885,7 +956,11 @@ function openNewAudit() {
       const p = $('#na-prev');
       if (!f.stage1 || !f.stage2) { p.innerHTML = '<span class="muted">Enter Stage 1 and Stage 2 start to preview the deadlines.</span>'; return; }
       const rows = buildActions({ ...f, id: 'x' });
-      p.innerHTML = `<div style="font-weight:700;margin-bottom:4px">${rows.length} actions will be created</div>` + rows.sort(actionOrder).map((r) => `<div class="row"><span>${esc(r.name)}</span><span class="muted">${r.due_date ? fmt(r.due_date, { weekday: 'short' }) : 'tick'}</span></div>`).join('');
+      const au = { ...f, id: 'x' }, ex = [];
+      rows.forEach((r) => { if (r.kind !== 'dated') return; if (r.anchor && Number(r.offset_days) === 0) return; const e = estAction(r.name, f.company_id); if (e.min) ex.push({ d: r.due_date < today() ? today() : r.due_date, min: e.min, k: 'a' }); });
+      if (rows.some((r) => r.anchor === 'S1' && Number(r.offset_days) === 0)) ex.push({ d: f.stage1, min: 0, k: 'a', full: true });
+      if (rows.some((r) => isS2(r))) for (let d = f.stage2, n = 0; d <= (f.stage2_end || f.stage2) && n < 60; d = addDays(d, 1), n++) ex.push({ d, min: 0, k: 'a', full: true });
+      p.innerHTML = loadWarning(ex) + `<div style="font-weight:700;margin:6px 0 4px">${rows.length} actions will be created</div>` + rows.sort(actionOrder).map((r) => `<div class="row"><span>${esc(r.name)}</span><span class="muted">${r.due_date ? fmt(r.due_date, { weekday: 'short' }) : 'tick'}</span></div>`).join('');
     };
     ['#na-no', '#na-s1', '#na-s2', '#na-s2e'].forEach((s) => $(s).addEventListener('input', sync));
     $('#naf').addEventListener('click', (e) => {
@@ -940,9 +1015,10 @@ function confirmModal(title, text, okLabel, onOk) {
 }
 
 /* ================= Mutations ================= */
-async function setDone(actionId, done, note) {
+async function setDone(actionId, done, note, timeMin, skipped) {
   const x = S.actions.find((r) => r.id === actionId); if (!x) return;
   const patch = { done_at: done ? new Date().toISOString() : null };
+  if (done) { patch.time_min = timeMin ?? null; patch.time_skipped = !!skipped; } else { patch.time_min = null; patch.time_skipped = false; }
   if (note !== undefined) patch.note = note || x.note || null;
   Object.assign(x, await db.update('actions', x.id, patch));
   const a = S.audits.find((r) => r.id === x.audit_id);
@@ -977,18 +1053,57 @@ document.addEventListener('click', async (e) => {
   try {
     switch (a) {
       case 'view': S.view = v; S.edit = {}; if (v === 'settings') { S.sel = null; renderDrawer(); } renderView(); window.scrollTo(0, 0); break;
-      case 'new': openNewAudit(); break;
+      case 'new': S.view === 'dashboard' ? openNewAudit() : S.view === 'consult' ? openNewSession() : openNewChooser(); break;
+      case 'newaudit': closeModal(); openNewAudit(); break;
+      case 'newsession': closeModal(); openNewSession(); break;
+      case 'cfilter': S.cfilter = v; renderView(); break;
+      case 'opens': S.sel = id; S.selType = 'session'; renderDrawer(); if (S.view === 'consult') renderConsult(); break;
+      case 'logsession': openLogModal(S.sessions.find((x) => x.id === id)); break;
+      case 'sdone': { const s = S.sessions.find((x) => x.id === id); el.disabled = true; await logSession(s); break; }
+      case 'sundo': { const s = S.sessions.find((x) => x.id === id); Object.assign(s, await db.update('sessions', s.id, { done_at: null, actual_min: null, actual_extra_min: null, actual_travel_min: null, invoiced_at: null, paid_at: null })); refresh(); toast('Logged time removed'); break; }
+      case 'sinv': case 'spaid': { const s = S.sessions.find((x) => x.id === id), f = a === 'sinv' ? 'invoiced_at' : 'paid_at'; Object.assign(s, await db.update('sessions', s.id, { [f]: s[f] ? null : new Date().toISOString() })); refresh(); break; }
+      case 'invoiceclient': case 'paidclient': {
+        const inv = a === 'invoiceclient', list = S.sessions.filter((s) => s.client_id === id && (inv ? s.done_at && !s.invoiced_at : s.invoiced_at && !s.paid_at));
+        for (const s of list) Object.assign(s, await db.update('sessions', s.id, { [inv ? 'invoiced_at' : 'paid_at']: new Date().toISOString() }));
+        refresh(); toast(`${list.length} session${list.length === 1 ? '' : 's'} marked ${inv ? 'invoiced' : 'paid'}`); break;
+      }
+      case 'editsession': openNewSession(S.sessions.find((x) => x.id === id)); break;
+      case 'delsession': { const s = S.sessions.find((x) => x.id === id); confirmModal('Delete session', `<p>Delete <b>${esc(s.title)}</b> on ${fmtLong(s.date)}? This can't be undone.</p>`, 'Delete', async () => { await db.remove('sessions', s.id); S.sessions = S.sessions.filter((x) => x.id !== s.id); S.sel = null; refresh(); toast('Session deleted'); }); break; }
+      case 'leave': {
+        const d = el.dataset.d, ex = S.leave_days.find((l) => l.date === d);
+        if (ex) { await db.remove('leave_days', ex.id); S.leave_days = S.leave_days.filter((l) => l.id !== ex.id); }
+        else { const [n] = await db.insert('leave_days', { date: d }); S.leave_days.push(n); }
+        closeDayPop(); refresh(); toast(ex ? 'Day off removed' : `${fmtLong(d)} marked as a day off`); break;
+      }
+      case 'savecap': {
+        const hrs = [...document.querySelectorAll('[data-cap]')].map((i) => Math.max(0, Number(i.value) || 0));
+        for (const inp of document.querySelectorAll('[data-st-est]')) { const t = stype(inp.dataset.stEst), m = toMin(inp.value); if (t && m !== t.default_min) Object.assign(t, await db.update('session_types', t.id, { default_min: m })); }
+        S.prefs = await db.update('prefs', S.prefs.id, { day_hours: hrs }); refresh(); toast('Capacity saved'); break;
+      }
+      case 'addclient': openAddNamed('New client', 'Client name', async (name) => {
+        const colour = PALETTE.find((p) => !S.clients.some((c) => c.colour.toLowerCase() === p.toLowerCase())) || PALETTE[0];
+        const [c] = await db.insert('clients', { name, colour, sort: S.clients.length + 1 }); S.clients.push(c); toast(`${name} added`); }); break;
+      case 'delclient': { const c = S.clients.find((x) => x.id === id); confirmModal('Remove client', `<p>Remove <b>${esc(c.name)}</b>?</p>`, 'Remove', async () => { await db.remove('clients', c.id); S.clients = S.clients.filter((x) => x.id !== c.id); if (S.cfilter === c.id) S.cfilter = 'all'; refresh(); }); break; }
+      case 'addstype': openAddNamed('New session type', 'Type name', async (name) => {
+        const [t] = await db.insert('session_types', { name, default_min: 60, full_day: false, sort: S.session_types.length + 1 }); S.session_types.push(t); toast(`${name} added`); }); break;
+      case 'delstype': { const t = stype(id); confirmModal('Remove session type', `<p>Remove <b>${esc(t.name)}</b>?</p>`, 'Remove', async () => { await db.remove('session_types', t.id); S.session_types = S.session_types.filter((x) => x.id !== t.id); refresh(); }); break; }
       case 'signout': await db.signOut(); location.reload(); break;
       case 'filter': S.filter = v; renderView(); break;
-      case 'open': S.sel = id; S.editingDate = null; renderDrawer(); if (S.view === 'dashboard') renderList(); break;
-      case 'close': S.sel = null; renderDrawer(); if (S.view === 'dashboard') renderList(); break;
+      case 'open': S.sel = id; S.selType = 'audit'; S.editingDate = null; renderDrawer(); if (S.view === 'dashboard') renderList(); break;
+      case 'close': S.sel = null; renderDrawer(); if (S.view === 'dashboard') renderList(); if (S.view === 'consult') renderConsult(); break;
       case 'range': S.cal.range = v; S.cal.offset = 0; closeDayPop(); renderCalendar(); break;
       case 'calnav': S.cal.offset = v === '0' ? 0 : S.cal.offset + Number(v); closeDayPop(); renderCalendar(); break;
       case 'pick': if (S.cal.pick === el.dataset.d) closeDayPop(); else openDayPop(el.dataset.d, el); break;
       case 'closepop': closeDayPop(); break;
-      case 'quickdone': el.disabled = true; await setDone(id, true); break;
-      case 'done': el.disabled = true; await setDone(id, true, $('#donenote')?.value.trim()); break;
-      case 'toggle': { const x = S.actions.find((r) => r.id === id); el.disabled = true; await setDone(id, !x.done_at); break; }
+      case 'quickdone': openTimeModal(S.actions.find((r) => r.id === id)); break;
+      case 'done': case 'skipdone': {
+        const x = S.actions.find((r) => r.id === id), skip = a === 'skipdone';
+        const m = skip ? null : x.kind === 'dated' ? toMin($('#donetime')?.value) : null;
+        if (!skip && x.kind === 'dated' && m == null) { toast('Enter the time it took, or tap Skip time', true); $('#donetime')?.focus(); break; }
+        const note = $('#donenote')?.value.trim(); closeModal();
+        el.disabled = true; await setDone(id, true, note, m, skip); break;
+      }
+      case 'toggle': { const x = S.actions.find((r) => r.id === id); if (!x.done_at && x.kind === 'dated') { openTimeModal(x); break; } el.disabled = true; await setDone(id, !x.done_at); break; }
       case 'editdate': S.editingDate = id; renderDrawer(); $(`[data-dateinput="${id}"]`)?.focus(); break;
       case 'savestages': await saveStages(sel()); break;
       case 'archive': { const au = sel(); Object.assign(au, await db.update('audits', au.id, { archived_at: new Date().toISOString() })); refresh(); toast(`${au.audit_no} archived`); break; }
@@ -1010,7 +1125,7 @@ document.addEventListener('click', async (e) => {
       case 'closemodal': closeModal(); break;
       case 'modalbg': if (e.target === el) closeModal(); break;
       case 'export': {
-        const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), companies: S.companies, roles: S.roles, audit_types: S.audit_types, templates: S.templates, audits: S.audits, actions: S.actions }, null, 2)], { type: 'application/json' });
+        const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), companies: S.companies, roles: S.roles, audit_types: S.audit_types, clients: S.clients, session_types: S.session_types, sessions: S.sessions, leave_days: S.leave_days, prefs: S.prefs, templates: S.templates, audits: S.audits, actions: S.actions }, null, 2)], { type: 'application/json' });
         const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `audit-backup-${today()}.json` });
         link.click(); URL.revokeObjectURL(link.href); break;
       }
@@ -1036,6 +1151,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'search') { S.q = t.value; renderList(); return; }
+  if (t.id === 'csearch') { S.cq = t.value; renderConsult(); return; }
   if (t.id === 'archsearch') { S.archQ = t.value; const pos = t.selectionStart; $('#view').innerHTML = archiveHTML(); const n = $('#archsearch'); n.focus(); n.setSelectionRange(pos, pos); return; }
   const card = t.closest('[data-co]');
   if (card && (t.dataset.f || t.dataset.r)) {
@@ -1048,6 +1164,11 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', async (e) => {
   const t = e.target;
+  try {
+    if (t.dataset.clColour) { const c = S.clients.find((x) => x.id === t.dataset.clColour); Object.assign(c, await db.update('clients', c.id, { colour: t.value })); toast('Colour saved'); return; }
+    if (t.dataset.stFull) { const ty = stype(t.dataset.stFull); Object.assign(ty, await db.update('session_types', ty.id, { full_day: t.checked })); toast('Saved'); return; }
+    if (t.dataset.stEst) { const ty = stype(t.dataset.stEst); Object.assign(ty, await db.update('session_types', ty.id, { default_min: toMin(t.value) })); toast('Starting guess saved'); return; }
+  } catch (ex) { toast(ex.message, true); return; }
   if (t.closest('[data-co]') && t.dataset.r === 'kind') rerenderCo(t.closest('[data-co]').dataset.co);
   if (t.dataset.dateinput && t.value) {
     const x = S.actions.find((r) => r.id === t.dataset.dateinput);
@@ -1059,6 +1180,7 @@ document.addEventListener('change', async (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (document.getElementById('daypop')) return closeDayPop();
+  if (S.sel && S.selType === 'session' && !$('#modal-root').innerHTML) { S.sel = null; renderDrawer(); return; }
   if ($('#modal-root').innerHTML) closeModal();
   else if (S.editingDate) { S.editingDate = null; renderDrawer(); }
   else if (S.sel) { S.sel = null; renderDrawer(); if (S.view === 'dashboard') renderList(); }
@@ -1068,6 +1190,455 @@ let toastT;
 function toast(msg, err = false) {
   const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
   clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 2600);
+}
+
+/* ================= Time, estimates and workload ================= */
+const fmtH = (m) => { if (m == null || isNaN(m)) return '–'; m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; return h ? `${h}h${r ? ` ${r}m` : ''}` : `${r}m`; };
+const hm = (t) => (t || '').slice(0, 5);
+const toMin = (h) => { const n = parseFloat(h); return isNaN(n) ? null : Math.round(n * 4) * 15; }; // hours in, 15-minute steps out
+const toHrs = (m) => (m == null ? '' : +(m / 60).toFixed(2));
+const median = (arr) => { const s = [...arr].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+const client = (id) => S.clients.find((c) => c.id === id) || { name: '?', colour: '#777' };
+const stype = (id) => S.session_types.find((t) => t.id === id);
+
+// Estimate = median of the last 10 logged; Mark's starting guess until 3 are logged.
+function estimate(hist, guess) {
+  const last = hist.slice(0, 10);
+  if (last.length >= 3 || (last.length && guess == null)) return { min: Math.round(median(last) / 15) * 15, n: last.length, src: 'history' };
+  if (guess != null) return { min: guess, n: last.length, src: 'guess' };
+  return { min: null, n: 0, src: null };
+}
+function estAction(name, companyId) {
+  const coOf = Object.fromEntries(S.audits.map((a) => [a.id, a.company_id]));
+  const hist = S.actions.filter((x) => x.name === name && x.time_min != null && x.done_at && coOf[x.audit_id] === companyId)
+    .sort((a, b) => b.done_at.localeCompare(a.done_at)).map((x) => x.time_min);
+  const tpl = S.templates.find((t) => t.company_id === companyId && t.name === name);
+  return estimate(hist, tpl?.est_min ?? null);
+}
+function estSession(typeId, clientId) {
+  const hist = S.sessions.filter((s) => s.type_id === typeId && s.client_id === clientId && s.actual_min != null && s.done_at)
+    .sort((a, b) => b.done_at.localeCompare(a.done_at)).map((s) => s.actual_min);
+  return estimate(hist, stype(typeId)?.default_min ?? null);
+}
+const estLabel = (e) => (e.min == null ? 'no estimate yet' : `est ${fmtH(e.min)}${e.src === 'history' ? ` (median of ${e.n})` : ' (starting guess)'}`);
+
+const dayHours = () => S.prefs?.day_hours || [10, 10, 10, 10, 10, 0, 0];
+const dayCap = (d) => (isLeave(d) ? 0 : Number(dayHours()[(toD(d).getUTCDay() + 6) % 7]) * 60);
+const fullDayMin = (d) => Number(dayHours()[(toD(d).getUTCDay() + 6) % 7]) * 60 || 600;
+const sessionMin = (s) => (s.done_at && s.actual_min != null
+  ? s.actual_min + (s.actual_extra_min ?? s.prep_min + s.follow_min) + (s.actual_travel_min ?? (s.travel ? s.travel_min * 2 : 0))
+  : s.planned_min + s.prep_min + s.follow_min + (s.travel ? s.travel_min * 2 : 0));
+
+// Workload items: { d, min, k: 'a'|'s', full }. Audit / on-site days block the whole day.
+function workItems() {
+  const t = today(), items = [];
+  activeAudits().forEach((a) => {
+    const acts = actionsOf(a.id);
+    const stageDays = new Set();
+    if (acts.some((x) => x.anchor === 'S1' && Number(x.offset_days) === 0)) stageDays.add(a.stage1);
+    if (acts.some((x) => isS2(x))) for (let d = a.stage2, n = 0; d <= (a.stage2_end || a.stage2) && n < 60; d = addDays(d, 1), n++) stageDays.add(d);
+    stageDays.forEach((d) => items.push({ d, min: 0, k: 'a', full: true }));
+    acts.forEach((x) => {
+      if (x.kind !== 'dated' || (x.anchor && Number(x.offset_days) === 0)) return; // stage days already counted
+      if (x.done_at) { if (x.time_min) items.push({ d: x.done_at.slice(0, 10), min: x.time_min, k: 'a' }); return; }
+      const e = estAction(x.name, a.company_id);
+      if (e.min) items.push({ d: x.due_date < t ? t : x.due_date, min: e.min, k: 'a' }); // overdue work still has to be done, so it lands today
+    });
+  });
+  S.sessions.forEach((s) => {
+    if (stype(s.type_id)?.full_day) items.push({ d: s.date, min: 0, k: 's', full: true });
+    else items.push({ d: s.date, min: sessionMin(s), k: 's' });
+  });
+  return items;
+}
+function loadByDay(extra = []) {
+  const m = new Map();
+  [...workItems(), ...extra].forEach((it) => {
+    const r = m.get(it.d) || { a: 0, s: 0, full: false, total: 0 };
+    if (it.full) r.full = true;
+    r[it.k] += it.min;
+    m.set(it.d, r);
+  });
+  m.forEach((r, d) => { r.total = r.a + r.s + (r.full ? fullDayMin(d) : 0); });
+  return m;
+}
+function weekLoad(mon, byDay) {
+  let a = 0, s = 0, cap = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i), r = byDay.get(d);
+    cap += dayCap(d);
+    if (r) { const full = r.full ? fullDayMin(d) : 0; a += r.a + (r.full && r.a >= r.s ? full : 0); s += r.s + (r.full && r.a < r.s ? full : 0); }
+  }
+  const total = a + s;
+  return { mon, a, s, total, cap, pct: cap ? Math.round((total / cap) * 100) : total ? 999 : 0 };
+}
+const loadClass = (pct) => (pct > 100 ? 'red' : pct >= 80 ? 'amber' : 'green');
+
+// Warning for the Add forms: which weeks the new work pushes into amber or red
+function loadWarning(extra) {
+  if (!extra.length) return '';
+  const before = loadByDay(), after = loadByDay(extra);
+  const weeks = [...new Set(extra.map((e) => mondayOf(e.d)))].sort();
+  const rows = weeks.map((w) => ({ w, b: weekLoad(w, before), a: weekLoad(w, after) })).filter((r) => r.a.pct >= 80);
+  if (!rows.length) return `<div class="lw green">Workload OK: ${weeks.map((w) => { const l = weekLoad(w, after); return `week of ${fmt(w)} ${fmtH(l.total)} of ${fmtH(l.cap)}`; }).join(' · ')}</div>`;
+  return rows.map(({ w, a }) => `<div class="lw ${loadClass(a.pct)}">${a.pct > 100 ? 'Overbooked' : 'Busy'}: week of ${fmt(w)} goes to <b>${fmtH(a.total)}</b> of ${fmtH(a.cap)} (${a.pct}%)</div>`).join('');
+}
+
+function loadChartHTML() {
+  const by = loadByDay(), mon = mondayOf(today());
+  const wk = [...Array(8)].map((_, i) => weekLoad(addDays(mon, i * 7), by));
+  const W = 560, H = 170, pl = 30, pb = 22, top = 10, bw = (W - pl) / 8;
+  const maxH = Math.max(10, ...wk.map((w) => Math.max(w.total, w.cap) / 60)) * 1.1;
+  const y = (h) => top + (H - pb - top) * (1 - h / maxH);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maxH * f / 5) * 5);
+  let g = [...new Set(ticks)].map((h) => `<line class="grid" x1="${pl}" x2="${W}" y1="${y(h)}" y2="${y(h)}"/><text class="ax" x="${pl - 4}" y="${y(h) + 3}" text-anchor="end">${h}</text>`).join('');
+  wk.forEach((w, i) => {
+    const x = pl + i * bw + bw * 0.18, bwi = bw * 0.64, ha = w.a / 60, hs = w.s / 60, cls = loadClass(w.pct);
+    const tipTxt = `Week of ${fmt(w.mon)}: ${fmtH(w.total)} of ${fmtH(w.cap)} (${w.pct}%) · audits ${fmtH(w.a)} · consulting ${fmtH(w.s)}`;
+    g += `<g data-tip="${tipTxt}"><rect x="${x}" y="${y(ha)}" width="${bwi}" height="${y(0) - y(ha)}" class="lb-a"/><rect x="${x}" y="${y(ha + hs)}" width="${bwi}" height="${y(ha) - y(ha + hs)}" class="lb-s"/>
+      <line x1="${x - 4}" x2="${x + bwi + 4}" y1="${y(w.cap / 60)}" y2="${y(w.cap / 60)}" class="cap-line"/>
+      <text x="${x + bwi / 2}" y="${y(Math.max(ha + hs, w.cap / 60)) - 4}" text-anchor="middle" class="pct ${cls}">${w.total ? w.pct + '%' : ''}</text>
+      <text x="${x + bwi / 2}" y="${H - 6}" text-anchor="middle" class="ax">${fmt(w.mon)}</text></g>`;
+  });
+  const now = wk[0];
+  return `<div class="panel chart load-chart">
+    <div class="ch-head"><h3>Workload vs capacity · 8 weeks</h3><div class="ch-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-cap"></i>Capacity</span></div></div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly hours booked against capacity for the next 8 weeks">${g}</svg>
+    <div class="g-sub">This week: <b class="${loadClass(now.pct)}-t">${fmtH(now.total)} of ${fmtH(now.cap)}</b> · hours in hours. Hover a bar for the split.</div>
+  </div>`;
+}
+
+/* ================= Overview ================= */
+function overviewHTML() {
+  return `
+  <div class="ov">
+    <div class="metrics" id="ov-metrics"></div>
+    <div class="ov-grid">
+      <div class="ov-left">${loadChartHTML()}<div class="panel" id="ov-week"></div></div>
+      <div class="panel cal-panel" id="cal"></div>
+    </div>
+  </div>`;
+}
+function renderOverview() {
+  const t = today(), wkEnd = addDays(mondayOf(t), 6);
+  const act = activeAudits(), ids = new Set(act.map((a) => a.id));
+  const openA = S.actions.filter((x) => ids.has(x.audit_id) && !x.done_at && x.kind === 'dated');
+  const overA = openA.filter((x) => x.due_date < t);
+  const overS = S.sessions.filter((s) => !s.done_at && s.date < t);
+  const wl = weekLoad(mondayOf(t), loadByDay());
+  const todayN = openA.filter((x) => x.due_date === t).length + S.sessions.filter((s) => s.date === t && !s.done_at).length;
+  const unbilled = S.sessions.filter((s) => s.done_at && !s.invoiced_at);
+  const money = act.map((a) => info(a)).filter((i) => i.group === 'money').length;
+  $('#ov-metrics').innerHTML = [
+    ['Overdue', overA.length + overS.length, overA.length + overS.length ? `${overA.length} audit · ${overS.length} sessions to log` : 'All on track', overA.length + overS.length ? 'alert' : ''],
+    ['This week', `${Math.round(wl.total / 60)}<small>/${Math.round(wl.cap / 60)}h</small>`, `${wl.pct}% booked`, wl.pct > 100 ? 'alert' : wl.pct >= 80 ? 'warn' : ''],
+    ['Today', todayN, todayN ? 'tasks and sessions' : 'Clear', ''],
+    ['To invoice', fmtH(unbilled.reduce((n, s) => n + billable(s), 0)), `${unbilled.length} consulting sessions`, ''],
+    ['Audit money', money, 'awaiting invoice / payment', ''],
+  ].map(([l, v, s, cls]) => `<div class="metric ${cls}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
+
+  const items = [
+    ...openA.filter((x) => x.due_date <= wkEnd).map((x) => ({ d: x.due_date < t ? t : x.due_date, over: x.due_date < t, k: 'a', x })),
+    ...S.sessions.filter((s) => !s.done_at && s.date <= wkEnd).map((s) => ({ d: s.date < t ? t : s.date, over: s.date < t, k: 's', s })),
+  ].sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : (q.over - p.over) || ((p.s?.start_time || '') < (q.s?.start_time || '') ? -1 : 1)));
+  const days = [...new Set(items.map((i) => i.d))];
+  $('#ov-week').innerHTML = `<div class="panel-head"><h2>This week</h2><div class="spacer"></div><span class="muted small">${items.length} to do</span></div>
+    <div class="wk-list">${days.length ? days.map((d) => `<div class="wk-day">${d === t ? 'Today' : fmt(d, { weekday: 'long' })}</div>` + items.filter((i) => i.d === d).map(weekItem).join('')).join('') : '<div class="none" style="padding:0 16px 16px">Nothing booked this week.</div>'}</div>`;
+}
+function weekItem(i) {
+  if (i.k === 's') {
+    const s = i.s, c = client(s.client_id);
+    return `<div class="todo" style="--c:${c.colour}"><button class="chk" data-a="logsession" data-id="${s.id}" aria-label="Log time for ${esc(s.title)}"></button>
+      <div class="txt" data-a="opens" data-id="${s.id}"><b><span class="kb c">C</span>${esc(s.title)}</b><span>${esc(c.name)} · ${s.start_time ? hm(s.start_time) + ' · ' : ''}${fmtH(sessionMin(s))}${i.over ? ' · <span class="due over">log time</span>' : ''}</span></div></div>`;
+  }
+  const x = i.x, a = S.audits.find((r) => r.id === x.audit_id), c = co(a.company_id), e = estAction(x.name, a.company_id);
+  return `<div class="todo" style="--c:${c.colour}"><button class="chk" data-a="quickdone" data-id="${x.id}" aria-label="Mark ${esc(x.name)} done"></button>
+    <div class="txt" data-a="open" data-id="${a.id}"><b><span class="kb">A</span>${esc(x.name)}</b><span><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> ${esc(a.audit_no)}${e.min ? ` · est ${fmtH(e.min)}` : ''}${i.over ? ` · <span class="due over">${rel(x.due_date)}</span>` : ''}</span></div></div>`;
+}
+
+/* ================= Consulting ================= */
+const billable = (s) => (s.actual_min ?? s.planned_min) + (s.actual_extra_min ?? s.prep_min + s.follow_min);
+function consultHTML() {
+  return `
+  <div class="dash cdash">
+    <section class="col-left">
+      <div class="panel list-panel">
+        <div class="panel-head"><h2>Consulting sessions</h2><div class="spacer"></div><span class="muted small" id="list-count"></span></div>
+        <div class="filters">
+          <button class="chip ${S.cfilter === 'all' ? 'on' : ''}" data-a="cfilter" data-v="all">All</button>
+          ${S.clients.map((c) => `<button class="chip ${S.cfilter === c.id ? 'on' : ''}" data-a="cfilter" data-v="${c.id}"><span class="dot" style="background:${c.colour}"></span>${esc(c.name)}</button>`).join('')}
+        </div>
+        <input class="search" id="csearch" type="search" placeholder="Search sessions…" value="${esc(S.cq)}">
+        <div class="audit-list" id="slist"></div>
+      </div>
+    </section>
+    <section class="col-right">
+      <div class="metrics" id="metrics"></div>
+      <div class="lower">
+        <div class="panel" id="billing"></div>
+        <div class="panel cal-panel" id="cal"></div>
+      </div>
+    </section>
+  </div>`;
+}
+function sessionGroup(s) {
+  const t = today(), wk = addDays(t, 7);
+  if (!s.done_at) return s.date < t ? 'log' : s.date === t ? 'today' : s.date <= wk ? 'week' : 'later';
+  if (!s.invoiced_at) return 'inv';
+  if (!s.paid_at) return 'paid';
+  return 'closed';
+}
+function renderConsult() {
+  const el = $('#slist'); if (!el) return;
+  const q = S.cq.trim().toLowerCase();
+  const rows = S.sessions.filter((s) => (S.cfilter === 'all' || s.client_id === S.cfilter) && (!q || `${s.title} ${client(s.client_id).name}`.toLowerCase().includes(q)))
+    .sort((a, b) => (a.date + (a.start_time || '')).localeCompare(b.date + (b.start_time || '')));
+  const groups = [['log', 'Log time', 'red'], ['today', 'Today', ''], ['week', 'Next 7 days', ''], ['later', 'Upcoming', ''], ['inv', 'To invoice', ''], ['paid', 'Awaiting payment', '']];
+  $('#list-count').textContent = `${rows.filter((s) => sessionGroup(s) !== 'closed').length} open`;
+  if (!S.clients.length) el.innerHTML = `<div class="empty"><h3>No clients yet</h3><p>Add a client, then book sessions against them.</p><button class="btn btn-green" data-a="newsession">+ New session</button></div>`;
+  else if (!rows.length) el.innerHTML = `<div class="empty"><h3>No sessions yet</h3><p>Book a session and its time is estimated for you.</p><button class="btn btn-green" data-a="newsession">+ New session</button></div>`;
+  else el.innerHTML = groups.map(([g, label, cls]) => {
+    const gr = rows.filter((s) => sessionGroup(s) === g);
+    if (g === 'inv' || g === 'paid') gr.reverse();
+    return gr.length ? `<div class="group-label ${cls}">${label}<span class="count">${gr.length}</span></div>` + gr.map(sessionCard).join('') : '';
+  }).join('');
+
+  // metrics
+  const t = today(), mon = mondayOf(t), ms = monthStart(t);
+  const wl = weekLoad(mon, loadByDay());
+  const wkS = S.sessions.filter((s) => s.date >= mon && s.date <= addDays(mon, 6));
+  const logged = S.sessions.filter((s) => s.done_at && s.done_at.slice(0, 7) === ms.slice(0, 7)).reduce((n, s) => n + billable(s), 0);
+  const inv = S.sessions.filter((s) => s.done_at && !s.invoiced_at), unpaid = S.sessions.filter((s) => s.invoiced_at && !s.paid_at);
+  const toLog = S.sessions.filter((s) => !s.done_at && s.date < t).length;
+  $('#metrics').innerHTML = [
+    ['To log', toLog, toLog ? 'past sessions with no time' : 'All logged', toLog ? 'alert' : ''],
+    ['This week', wkS.length, `sessions · ${fmtH(wl.s)} consulting`, ''],
+    ['Logged', fmtH(logged), 'billable this month', ''],
+    ['To invoice', fmtH(inv.reduce((n, s) => n + billable(s), 0)), `${inv.length} sessions`, inv.length ? 'warn' : ''],
+    ['Unpaid', fmtH(unpaid.reduce((n, s) => n + billable(s), 0)), `${unpaid.length} sessions invoiced`, ''],
+  ].map(([l, v, s, cls]) => `<div class="metric ${cls}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
+
+  // billing by client
+  const by = S.clients.map((c) => {
+    const ss = S.sessions.filter((s) => s.client_id === c.id);
+    const toInv = ss.filter((s) => s.done_at && !s.invoiced_at), un = ss.filter((s) => s.invoiced_at && !s.paid_at);
+    const trav = toInv.reduce((n, s) => n + (s.actual_travel_min ?? (s.travel ? s.travel_min * 2 : 0)), 0);
+    return { c, toInv, un, h: toInv.reduce((n, s) => n + billable(s), 0), uh: un.reduce((n, s) => n + billable(s), 0), trav };
+  }).filter((r) => r.toInv.length || r.un.length);
+  $('#billing').innerHTML = `<div class="panel-head"><h2>Billing</h2><div class="spacer"></div><span class="muted small">hourly, from logged time</span></div>
+    <div class="bill">${by.length ? by.map((r) => `
+      <div class="bill-row" style="--c:${r.c.colour}"><div class="bill-top"><span class="dot"></span><b>${esc(r.c.name)}</b></div>
+        ${r.toInv.length ? `<div class="bill-line"><span>To invoice: <b>${fmtH(r.h)}</b> over ${r.toInv.length} session${r.toInv.length === 1 ? '' : 's'}${r.trav ? ` <span class="muted">+ ${fmtH(r.trav)} travel</span>` : ''}</span><button class="btn" data-a="invoiceclient" data-id="${r.c.id}">Mark invoiced</button></div>` : ''}
+        ${r.un.length ? `<div class="bill-line"><span>Awaiting payment: <b>${fmtH(r.uh)}</b></span><button class="btn" data-a="paidclient" data-id="${r.c.id}">Mark paid</button></div>` : ''}
+      </div>`).join('') : '<div class="none" style="padding:0 16px 16px">Nothing to invoice. Logged sessions show up here.</div>'}</div>`;
+}
+function sessionCard(s) {
+  const c = client(s.client_id), ty = stype(s.type_id), e = estSession(s.type_id, s.client_id);
+  const g = sessionGroup(s);
+  const right = s.done_at ? `<span class="due tick">took ${fmtH(s.actual_min)}</span>` : `<span class="due ${dueClass(s.date)}">${rel(s.date)}</span>`;
+  return `
+  <button class="audit-card ses-card ${S.sel === s.id ? 'sel' : ''}" style="--c:${c.colour}" data-a="opens" data-id="${s.id}">
+    <div class="ac-top"><span class="co-badge">${esc(c.name)}</span><span class="ac-meta">${ty ? esc(ty.name) : 'Session'}</span></div>
+    <div class="ac-next"><span class="name"><b>${esc(s.title)}</b></span>${right}</div>
+    <div class="ac-foot"><span>${fmt(s.date, { weekday: 'short' })}${s.start_time ? ' · ' + hm(s.start_time) : ''} · ${fmtH(s.planned_min)}${s.travel ? ' · travel ' + fmtH(s.travel_min * 2) : ''}</span><span>${g === 'inv' ? 'to invoice' : g === 'paid' ? 'invoiced' : g === 'closed' ? 'paid' : e.min ? 'est ' + fmtH(e.min) : ''}</span></div>
+  </button>`;
+}
+
+function renderSessionDrawer(el) {
+  const s = S.sessions.find((x) => x.id === S.sel);
+  document.body.classList.toggle('has-drawer', !!s);
+  if (!s) { el.classList.remove('open'); syncScrollLock(); return; }
+  const c = client(s.client_id), ty = stype(s.type_id), e = estSession(s.type_id, s.client_id);
+  el.style.setProperty('--c', c.colour);
+  const row = (l, v) => `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
+  el.innerHTML = `
+    <div class="dr-head">
+      <div><div class="sub">${esc(c.name)} · Consulting</div><h2>${esc(s.title)}</h2><div class="sub">${ty ? esc(ty.name) : 'Session'}${ty?.full_day ? ' · full day' : ''}</div></div>
+      <button class="icon-btn" data-a="close" aria-label="Close">✕</button>
+    </div>
+    <div class="dr-body">
+      <div class="kvs">
+        ${row('When', `${fmtLong(s.date)}${s.start_time ? ' · ' + hm(s.start_time) : ''}`)}
+        ${row('Planned', `${fmtH(s.planned_min)}${s.prep_min + s.follow_min ? ` + ${fmtH(s.prep_min + s.follow_min)} prep / write-up` : ''}`)}
+        ${row('Travel', s.travel ? `${fmtH(s.travel_min)} each way` : 'None')}
+        ${row('Estimate', esc(estLabel(e)))}
+        ${s.done_at ? row('Actual', `${fmtH(s.actual_min)} session · ${fmtH(s.actual_extra_min)} prep / write-up · ${fmtH(s.actual_travel_min)} travel`) : ''}
+        ${s.done_at ? row('Billable', fmtH(billable(s))) : ''}
+      </div>
+      ${s.done_at ? `
+        <div class="done-box">Logged ${fmt(s.done_at.slice(0, 10))}${s.actual_min != null && e.min ? ` · took ${fmtH(s.actual_min)} vs est ${fmtH(e.min)}` : ''}</div>
+        <div class="steps"><h3>Billing</h3>
+          <div class="step ${s.invoiced_at ? 'is-done' : ''}"><button class="chk" data-a="sinv" data-id="${s.id}">${s.invoiced_at ? '✓' : ''}</button><div><div class="s-name">Invoiced</div><div class="s-sub">${s.invoiced_at ? fmt(s.invoiced_at.slice(0, 10)) : 'Tick when invoiced'}</div></div><div></div></div>
+          <div class="step ${s.paid_at ? 'is-done' : ''}"><button class="chk" data-a="spaid" data-id="${s.id}">${s.paid_at ? '✓' : ''}</button><div><div class="s-name">Paid</div><div class="s-sub">${s.paid_at ? fmt(s.paid_at.slice(0, 10)) : 'Tick when paid'}</div></div><div></div></div>
+        </div>` : `
+        <div class="next-box">
+          <div class="lbl">Log time</div>
+          ${timeFields(s)}
+          <button class="btn btn-green" data-a="sdone" data-id="${s.id}">✓ Mark done</button>
+        </div>`}
+      ${s.note ? `<div class="s-note" style="margin-top:12px">${esc(s.note)}</div>` : ''}
+      <div class="dr-actions">
+        <button class="btn" data-a="editsession" data-id="${s.id}">Edit</button>
+        ${s.done_at ? `<button class="btn" data-a="sundo" data-id="${s.id}">Undo logged time</button>` : ''}
+        <button class="btn btn-danger" data-a="delsession" data-id="${s.id}">Delete</button>
+      </div>
+    </div>`;
+  el.classList.add('open');
+  syncScrollLock();
+}
+const timeFields = (s) => `
+  <div class="tf"><div class="field"><label>Session (hrs)</label><input type="number" step="0.25" min="0" id="t-ses" value="${toHrs(s.planned_min)}"></div>
+  <div class="field"><label>Prep + write-up</label><input type="number" step="0.25" min="0" id="t-ext" value="${toHrs(s.prep_min + s.follow_min)}"></div>
+  <div class="field"><label>Travel total</label><input type="number" step="0.25" min="0" id="t-trv" value="${toHrs(s.travel ? s.travel_min * 2 : 0)}"></div></div>`;
+
+async function logSession(s) {
+  const ses = toMin($('#t-ses').value), ext = toMin($('#t-ext').value) ?? 0, trv = toMin($('#t-trv').value) ?? 0;
+  if (ses == null) return toast('Enter the session time', true);
+  Object.assign(s, await db.update('sessions', s.id, { actual_min: ses, actual_extra_min: ext, actual_travel_min: trv, done_at: new Date().toISOString() }));
+  closeModal(); refresh(); toast(`${s.title} logged · ${fmtH(ses + ext)} billable`);
+}
+
+function openLogModal(s) {
+  modal(`<div class="modal-head"><h2>Log time · ${esc(s.title)}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <div class="modal-body"><p class="muted small" style="margin-top:0">${esc(client(s.client_id).name)} · ${fmtLong(s.date)}. Prefilled with what was planned.</p>${timeFields(s)}</div>
+    <div class="modal-foot"><button class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" data-a="sdone" data-id="${s.id}">✓ Mark done</button></div>`);
+}
+
+// Audit task time: asked when ticking off from a list
+function openTimeModal(x) {
+  const a = S.audits.find((r) => r.id === x.audit_id), e = estAction(x.name, a.company_id);
+  modal(`<div class="modal-head"><h2>${esc(x.name)}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <div class="modal-body"><div class="field"><label>Time taken (hours)</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div>
+    <p class="muted small">${esc(a.audit_no)} · ${esc(estLabel(e))}</p></div>
+    <div class="modal-foot"><button class="btn" data-a="skipdone" data-id="${x.id}">Skip time</button><button class="btn btn-green" data-a="done" data-id="${x.id}">✓ Mark done</button></div>`);
+}
+
+function openNewSession(existing) {
+  const s = existing || {};
+  const f = {
+    client_id: s.client_id || (S.cfilter !== 'all' ? S.cfilter : S.clients[0]?.id) || null,
+    type_id: s.type_id ?? S.session_types[0]?.id ?? null,
+    title: s.title || '', date: s.date || today(), start_time: hm(s.start_time) || '09:00',
+    planned: s.planned_min != null ? toHrs(s.planned_min) : '', prep: toHrs(s.prep_min ?? 0), follow: toHrs(s.follow_min ?? 0),
+    travel: !!s.travel, travel_h: toHrs(s.travel_min ?? 0), note: s.note || '', newClient: '', touchedLen: s.planned_min != null, touchedTitle: !!s.title,
+  };
+  const opt = (k, v, label, extra = '') => `<button type="button" class="opt ${f[k] === v ? 'on' : ''}" data-opt="${k}" data-v="${v}" ${extra}>${label}</button>`;
+  const draw = () => {
+    const e = f.client_id && f.type_id ? estSession(f.type_id, f.client_id) : { min: null };
+    if (!f.touchedLen && e.min) f.planned = toHrs(e.min);
+    const ty = stype(f.type_id);
+    if (!f.touchedTitle && ty) f.title = ty.name;
+    modal(`
+    <div class="modal-head"><h2>${existing ? 'Edit session' : 'New consulting session'}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="nsf"><div class="modal-body"><div class="grid2">
+      <div class="field full"><label>Client</label><div class="opts">${S.clients.map((c) => opt('client_id', c.id, esc(c.name), `style="--c:${c.colour}"`)).join('')}${opt('client_id', '__new', '+ New client')}</div>
+        ${f.client_id === '__new' ? `<input id="ns-newc" placeholder="Client name" value="${esc(f.newClient)}" style="margin-top:6px">` : ''}</div>
+      <div class="field full"><label>Session type</label><div class="opts">${S.session_types.map((t) => opt('type_id', t.id, esc(t.name))).join('')}</div></div>
+      <div class="field full"><label>Name <span class="muted">(free text)</span></label><input id="ns-title" required maxlength="80" value="${esc(f.title)}"></div>
+      <div class="field"><label>Date</label><input id="ns-date" type="date" required value="${f.date}"></div>
+      <div class="field"><label>Start time</label><input id="ns-time" type="time" value="${f.start_time}"></div>
+      <div class="field"><label>Length (hours)</label><input id="ns-len" type="number" step="0.25" min="0.25" required value="${f.planned}"><div class="muted small">${f.client_id && f.client_id !== '__new' && f.type_id ? esc(estLabel(e)) : ''}</div></div>
+      <div class="field"><label>Prep (hours)</label><input id="ns-prep" type="number" step="0.25" min="0" value="${f.prep}"></div>
+      <div class="field"><label>Follow-up / write-up (hours)</label><input id="ns-follow" type="number" step="0.25" min="0" value="${f.follow}"></div>
+      <div class="field"><label>Travel required?</label><div class="opts">${opt('travel', true, 'Yes')}${opt('travel', false, 'No')}</div></div>
+      ${f.travel ? `<div class="field"><label>Travel each way (hours)</label><input id="ns-trv" type="number" step="0.25" min="0" value="${f.travel_h}"></div>` : ''}
+      <div class="field full"><label>Notes</label><textarea id="ns-note" rows="2">${esc(f.note)}</textarea></div>
+    </div>
+    <div class="preview" id="ns-warn"></div>
+    <div class="form-err" id="ns-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">${existing ? 'Save' : 'Add session'}</button></div></form>`);
+    const sync = () => {
+      f.title = $('#ns-title').value; f.date = $('#ns-date').value; f.start_time = $('#ns-time').value;
+      f.planned = $('#ns-len').value; f.prep = $('#ns-prep').value; f.follow = $('#ns-follow').value; f.note = $('#ns-note').value;
+      if ($('#ns-trv')) f.travel_h = $('#ns-trv').value;
+      if ($('#ns-newc')) f.newClient = $('#ns-newc').value;
+      warn();
+    };
+    const mins = () => (toMin(f.planned) || 0) + (toMin(f.prep) || 0) + (toMin(f.follow) || 0) + (f.travel ? (toMin(f.travel_h) || 0) * 2 : 0);
+    const warn = () => {
+      if (!f.date) return ($('#ns-warn').innerHTML = '');
+      const full = !!stype(f.type_id)?.full_day;
+      const extra = [{ d: f.date, min: full ? 0 : mins(), k: 's', full }];
+      const minus = existing ? [{ d: existing.date, min: -(stype(existing.type_id)?.full_day ? 0 : sessionMin(existing)), k: 's' }] : [];
+      $('#ns-warn').innerHTML = `<div style="font-weight:700;margin-bottom:4px">${full ? 'Full day' : fmtH(mins()) + ' total incl. prep, write-up and travel'}</div>` + loadWarning([...extra, ...minus]);
+    };
+    ['#ns-title', '#ns-date', '#ns-time', '#ns-len', '#ns-prep', '#ns-follow', '#ns-note', '#ns-trv', '#ns-newc'].forEach((q) => $(q)?.addEventListener('input', sync));
+    $('#ns-title').addEventListener('input', () => (f.touchedTitle = true));
+    $('#ns-len').addEventListener('input', () => (f.touchedLen = true));
+    $('#nsf').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-opt]'); if (!b) return;
+      sync(); const k = b.dataset.opt; f[k] = k === 'travel' ? b.dataset.v === 'true' : b.dataset.v; draw();
+      if (k === 'client_id' && f.client_id === '__new') $('#ns-newc')?.focus();
+    });
+    $('#nsf').onsubmit = async (ev) => {
+      ev.preventDefault(); sync();
+      const err = $('#ns-err'), btn = ev.target.querySelector('[type=submit]');
+      if (!f.client_id) return (err.textContent = 'Pick or add a client.');
+      if (f.client_id === '__new' && !f.newClient.trim()) return (err.textContent = 'Enter the new client\'s name.');
+      if (!toMin(f.planned)) return (err.textContent = 'Enter the session length.');
+      btn.disabled = true;
+      try {
+        if (f.client_id === '__new') {
+          const colour = PALETTE.find((p) => !S.clients.some((c) => c.colour.toLowerCase() === p.toLowerCase())) || PALETTE[S.clients.length % PALETTE.length];
+          const [c] = await db.insert('clients', { name: f.newClient.trim(), colour, sort: S.clients.length + 1 });
+          S.clients.push(c); f.client_id = c.id;
+        }
+        const row = { client_id: f.client_id, type_id: f.type_id || null, title: f.title.trim() || 'Session', date: f.date, start_time: f.start_time || null,
+          planned_min: toMin(f.planned), prep_min: toMin(f.prep) || 0, follow_min: toMin(f.follow) || 0, travel: f.travel, travel_min: f.travel ? toMin(f.travel_h) || 0 : 0, note: f.note.trim() || null };
+        if (existing) Object.assign(existing, await db.update('sessions', existing.id, row));
+        else { const [n] = await db.insert('sessions', row); S.sessions.push(n); S.sel = n.id; S.selType = 'session'; }
+        closeModal();
+        if (!existing && S.view !== 'consult' && S.view !== 'overview') { S.view = 'consult'; renderView(); }
+        refresh(); toast(existing ? 'Session saved' : `${row.title} booked`);
+      } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+    };
+    warn();
+  };
+  draw();
+}
+
+function openNewChooser() {
+  modal(`<div class="modal-head"><h2>Add</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <div class="modal-body"><div class="choose">
+      <button class="choose-b" data-a="newaudit"><b>Audit</b><span>Stage 1 and Stage 2 with the deadline template</span></button>
+      <button class="choose-b" data-a="newsession"><b>Consulting session</b><span>Meeting, site visit or education session</span></button>
+    </div></div>`);
+}
+
+/* ---------- Settings: clients, session types, capacity ---------- */
+function consultSettingsHTML() {
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], dh = dayHours();
+  const upcoming = S.leave_days.filter((l) => l.date >= today()).sort((a, b) => a.date.localeCompare(b.date));
+  return `
+  <div class="panel"><div class="panel-head"><h2>Capacity</h2><div class="spacer"></div><span class="muted small">${dh.reduce((n, h) => n + Number(h), 0)}h a week</span></div>
+    <div class="cap-grid">${days.map((d, i) => `<div class="field"><label>${d}</label><input type="number" min="0" max="24" step="0.5" data-cap="${i}" value="${dh[i]}"></div>`).join('')}</div>
+    <div class="co-foot"><button class="btn btn-green" data-a="savecap">Save hours</button><span class="muted small">Green under 80%, amber 80 to 100%, red over. Audit and on-site days count as a full day.</span></div>
+    <div class="role-list" style="padding-bottom:12px"><div class="muted small" style="padding-top:4px">Days off (add them by tapping a day on the calendar)</div>
+      ${upcoming.length ? upcoming.map((l) => `<div class="role-row"><span class="role-name">${fmtLong(l.date)}</span><button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="leave" data-d="${l.date}" aria-label="Remove day off">✕</button></div>`).join('') : '<div class="muted small">None booked.</div>'}
+    </div>
+  </div>
+  <div class="panel"><div class="panel-head"><h2>Consulting clients</h2></div>
+    <div class="role-list">${S.clients.map((c) => `
+      <div class="role-row"><input type="color" value="${esc(c.colour)}" data-cl-colour="${c.id}" aria-label="Colour for ${esc(c.name)}"><span class="role-name">${esc(c.name)}</span>
+        ${S.sessions.some((s) => s.client_id === c.id) ? '<span class="muted small">Has sessions</span>' : `<button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="delclient" data-id="${c.id}" aria-label="Remove ${esc(c.name)}">✕</button>`}</div>`).join('') || '<div class="muted small">No clients yet.</div>'}
+    </div>
+    <div class="co-foot"><button class="btn" data-a="addclient">+ Add client</button></div>
+  </div>
+  <div class="panel"><div class="panel-head"><h2>Session types</h2><div class="spacer"></div><span class="muted small">Starting guess is used until 3 sessions of that type are logged per client</span></div>
+    <div class="role-list">${S.session_types.map((t) => `
+      <div class="role-row st-row"><span class="role-name">${esc(t.name)}</span>
+        <label class="small muted">Guess (h) <input type="number" step="0.25" min="0" data-st-est="${t.id}" value="${toHrs(t.default_min)}"></label>
+        <label class="small muted"><input type="checkbox" data-st-full="${t.id}" ${t.full_day ? 'checked' : ''}> Full day</label>
+        ${S.sessions.some((s) => s.type_id === t.id) ? '<span class="muted small">In use</span>' : `<button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="delstype" data-id="${t.id}" aria-label="Remove ${esc(t.name)}">✕</button>`}</div>`).join('')}
+    </div>
+    <div class="co-foot"><button class="btn" data-a="addstype">+ Add session type</button></div>
+  </div>`;
+}
+function openAddNamed(title, label, onSave) {
+  modal(`<div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="nnf"><div class="modal-body"><div class="field"><label>${esc(label)}</label><input id="nn-name" required maxlength="60"></div><div class="form-err" id="nn-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Add</button></div></form>`);
+  $('#nnf').onsubmit = async (e) => { e.preventDefault(); try { await onSave($('#nn-name').value.trim()); closeModal(); renderView(); } catch (ex) { $('#nn-err').textContent = ex.message; } };
 }
 
 boot();
