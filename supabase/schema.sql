@@ -23,7 +23,7 @@ create table if not exists public.templates (
   kind        text not null default 'dated' check (kind in ('dated','tick')),
   anchor      text not null default 'S1' check (anchor in ('S1','S2')),
   offset_days int  not null default 0,
-  roles       text[] not null default '{L}'   -- any of L, S, TR
+  roles       text[] not null default '{L}'   -- role codes from roles
 );
 
 create table if not exists public.audits (
@@ -31,10 +31,11 @@ create table if not exists public.audits (
   user_id     uuid not null default auth.uid() references auth.users on delete cascade,
   company_id  uuid not null references public.companies on delete restrict,
   audit_no    text not null,
-  audit_type  text not null check (audit_type in ('Provisional','Midterm','Certification')),
-  role        text not null check (role in ('L','S','TR')),
+  audit_type  text not null,                  -- from audit_types
+  role        text not null,                  -- code from roles
   stage1      date not null,
-  stage2      date not null,
+  stage2      date not null,                  -- Stage 2 start
+  stage2_end  date,                           -- optional, for multi-day Stage 2
   notes       text,
   archived_at timestamptz,
   created_at  timestamptz not null default now()
@@ -55,6 +56,28 @@ create table if not exists public.actions (
   note        text
 );
 
+create table if not exists public.roles (
+  id      uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  code    text not null,                       -- 'L', 'S', 'TR'
+  name    text not null,
+  sort    int  not null default 0,
+  unique (user_id, code)
+);
+
+create table if not exists public.audit_types (
+  id      uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name    text not null,
+  sort    int  not null default 0,
+  unique (user_id, name)
+);
+
+-- Roles and audit types are user-editable (v1.1): drop the old fixed-value checks
+alter table public.audits drop constraint if exists audits_audit_type_check;
+alter table public.audits drop constraint if exists audits_role_check;
+alter table public.audits add column if not exists stage2_end date;
+
 create index if not exists actions_audit_idx on public.actions (audit_id);
 create index if not exists actions_due_idx   on public.actions (user_id, due_date) where done_at is null;
 create index if not exists audits_user_idx   on public.audits (user_id, archived_at);
@@ -67,7 +90,7 @@ create index if not exists actions_user_idx on public.actions (user_id);
 do $$
 declare t text;
 begin
-  foreach t in array array['companies','templates','audits','actions'] loop
+  foreach t in array array['companies','templates','audits','actions','roles','audit_types'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists owner_all on public.%I', t);
     execute format($p$create policy owner_all on public.%I for all to authenticated
