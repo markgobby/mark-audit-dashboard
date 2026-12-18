@@ -1417,11 +1417,13 @@ function weekItem(i) {
 }
 
 /* ================= Consulting ================= */
-const isRet = (s) => client(s.client_id).billing === 'retainer';
+const isRet = (s) => s.billing === 'retainer'; // billing is chosen per session
+const hasRet = (c) => !!(c.retainer_amount || c.retainer_hours);
+const defaultBilling = (clientId, typeId) => [...S.sessions].filter((x) => x.client_id === clientId && x.type_id === typeId).sort((a, b) => b.date.localeCompare(a.date))[0]?.billing || 'hourly';
 const archivedS = (s) => !!(s.paid_at || (s.done_at && isRet(s))); // retainer sessions need no invoice
-const money = (n) => '$' + Number(n).toLocaleString('en-AU', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const money = (n) => '$' + Number(n).toLocaleString('en-AU', Number.isInteger(+n) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const amount = (min, c) => (c.hourly_rate ? money(Math.round((min / 60) * c.hourly_rate * 100) / 100) : '');
-const billLabel = (c) => (c.billing === 'retainer' ? `Retainer${c.retainer_amount ? ` ${money(c.retainer_amount)}/month` : ''}${c.retainer_hours ? ` · ${c.retainer_hours}h included` : ''}` : c.hourly_rate ? `${money(c.hourly_rate)}/hour` : 'Hourly · no rate set');
+const billLabel = (c) => [c.hourly_rate ? `${money(c.hourly_rate)}/hour` : 'no hourly rate', hasRet(c) ? `retainer${c.retainer_amount ? ` ${money(c.retainer_amount)}/month` : ''}${c.retainer_hours ? `, ${c.retainer_hours}h included` : ''}` : ''].filter(Boolean).join(' · ');
 const billable = (s) => (s.actual_min ?? s.planned_min) + (s.actual_extra_min ?? s.prep_min + s.follow_min);
 function consultHTML() {
   return `
@@ -1487,29 +1489,28 @@ function renderConsult() {
 
   // billing by client: hourly = invoice from logged time; retainer = usage against the monthly retainer, no invoicing
   const by = S.clients.map((c) => {
-    const ss = S.sessions.filter((s) => s.client_id === c.id);
-    if (c.billing === 'retainer') {
-      const used = ss.filter((s) => s.done_at && s.date.slice(0, 7) === ms.slice(0, 7)).reduce((n, s) => n + billable(s), 0);
-      const booked = ss.filter((s) => !s.done_at && s.date.slice(0, 7) === ms.slice(0, 7)).reduce((n, s) => n + s.planned_min + s.prep_min + s.follow_min, 0);
-      return { c, ret: true, used, booked, show: true };
-    }
-    const toInv = ss.filter((s) => s.done_at && !s.invoiced_at), un = ss.filter((s) => s.invoiced_at && !s.paid_at);
+    const ss = S.sessions.filter((s) => s.client_id === c.id), hr = ss.filter((s) => !isRet(s)), rs = ss.filter(isRet);
+    const inMonth = (s) => s.date.slice(0, 7) === ms.slice(0, 7);
+    const used = rs.filter((s) => s.done_at && inMonth(s)).reduce((n, s) => n + billable(s), 0);
+    const booked = rs.filter((s) => !s.done_at && inMonth(s)).reduce((n, s) => n + s.planned_min + s.prep_min + s.follow_min, 0);
+    const ret = hasRet(c) || used > 0 || booked > 0;
+    const toInv = hr.filter((s) => s.done_at && !s.invoiced_at), un = hr.filter((s) => s.invoiced_at && !s.paid_at);
     const trav = toInv.reduce((n, s) => n + (s.actual_travel_min ?? (s.travel ? s.travel_min * 2 : 0)), 0);
-    return { c, toInv, un, h: toInv.reduce((n, s) => n + billable(s), 0), uh: un.reduce((n, s) => n + billable(s), 0), trav, show: toInv.length || un.length || !c.hourly_rate };
+    return { c, ret, used, booked, toInv, un, h: toInv.reduce((n, s) => n + billable(s), 0), uh: un.reduce((n, s) => n + billable(s), 0), trav, show: ret || toInv.length || un.length };
   }).filter((r) => r.show);
   const retLine = (r) => {
     const cap = r.c.retainer_hours ? r.c.retainer_hours * 60 : null, pct = cap ? Math.round((r.used / cap) * 100) : null;
     const eff = r.c.retainer_amount && r.used ? ` · works out ${money(Math.round(r.c.retainer_amount / (r.used / 60)))}/h` : '';
-    return `<div class="bill-line"><span>This month: <b>${fmtH(r.used)}</b>${cap ? ` of ${fmtH(cap)}` : ''} used${r.booked ? ` · ${fmtH(r.booked)} booked` : ''}${eff}</span></div>
+    return `<div class="bill-line"><span>Retainer this month: <b>${fmtH(r.used)}</b>${cap ? ` of ${fmtH(cap)}` : ''} used${r.booked ? ` · ${fmtH(r.booked)} booked` : ''}${eff}</span></div>
       ${cap ? `<div class="progress ret-bar ${pct > 100 ? 'over' : ''}" style="--c:${pct > 100 ? 'var(--red)' : r.c.colour}"><i style="width:${Math.min(100, pct)}%"></i></div>${pct > 100 ? `<div class="bill-warn">Over the retainer by ${fmtH(r.used - cap)}. Worth a conversation.</div>` : ''}` : ''}`;
   };
   $('#billing').innerHTML = `<div class="panel-head"><h2>Billing</h2><div class="spacer"></div><span class="muted small">from logged time</span></div>
     <div class="bill">${by.length ? by.map((r) => `
       <div class="bill-row" style="--c:${r.c.colour}"><div class="bill-top"><span class="dot"></span><b>${esc(r.c.name)}</b><span class="bill-type">${esc(billLabel(r.c))}</span><button class="link-btn" data-a="editclient" data-id="${r.c.id}">Edit</button></div>
-        ${r.ret ? retLine(r) : `
+        ${r.ret ? retLine(r) : ''}
         ${r.toInv.length ? `<div class="bill-line"><span>To invoice: <b>${fmtH(r.h)}</b>${amount(r.h, r.c) ? ` = <b>${amount(r.h, r.c)}</b>` : ''} over ${r.toInv.length} session${r.toInv.length === 1 ? '' : 's'}${r.trav ? ` <span class="muted">+ ${fmtH(r.trav)} travel</span>` : ''}</span><button class="btn" data-a="invoiceclient" data-id="${r.c.id}">Mark invoiced</button></div>` : ''}
         ${r.un.length ? `<div class="bill-line"><span>Awaiting payment: <b>${fmtH(r.uh)}</b>${amount(r.uh, r.c) ? ` = <b>${amount(r.uh, r.c)}</b>` : ''}</span><button class="btn" data-a="paidclient" data-id="${r.c.id}">Mark paid</button></div>` : ''}
-        ${!r.c.hourly_rate ? `<div class="bill-warn">No hourly rate set. <button class="link-btn" data-a="editclient" data-id="${r.c.id}">Set rate</button></div>` : ''}`}
+        ${!r.c.hourly_rate && (r.toInv.length || r.un.length) ? `<div class="bill-warn">No hourly rate set. <button class="link-btn" data-a="editclient" data-id="${r.c.id}">Set rate</button></div>` : ''}
       </div>`).join('') : '<div class="none" style="padding:0 16px 16px">Nothing to invoice. Logged sessions show up here.</div>'}</div>`;
 }
 function sessionCard(s) {
@@ -1543,7 +1544,7 @@ function renderSessionDrawer(el) {
         ${row('Travel', s.travel ? `${fmtH(s.travel_min)} each way` : 'None')}
         ${row('Estimate', esc(estLabel(e)))}
         ${s.done_at ? row('Actual', `${fmtH(s.actual_min)} session · ${fmtH(s.actual_extra_min)} prep / write-up · ${fmtH(s.actual_travel_min)} travel`) : ''}
-        ${row('Billing', esc(billLabel(c)))}
+        ${row('Billing', isRet(s) ? 'Covered by retainer' : c.hourly_rate ? `Hourly · ${money(c.hourly_rate)}/hour` : 'Hourly · no rate set')}
         ${s.done_at ? row('Billable', `${fmtH(billable(s))}${!isRet(s) && amount(billable(s), c) ? ' = ' + amount(billable(s), c) : ''}`) : ''}
       </div>
       ${s.done_at ? `
@@ -1601,12 +1602,13 @@ function openNewSession(existing) {
     type_id: s.type_id ?? S.session_types[0]?.id ?? null,
     title: s.title || '', date: s.date || today(), start_time: hm(s.start_time) || '09:00',
     planned: s.planned_min != null ? toHrs(s.planned_min) : '', prep: toHrs(s.prep_min ?? 0), follow: toHrs(s.follow_min ?? 0),
-    travel: !!s.travel, travel_h: toHrs(s.travel_min ?? 0), full: existing ? isFull(s) : !!stype(s.type_id ?? S.session_types[0]?.id)?.full_day, note: s.note || '', newClient: '', touchedLen: s.planned_min != null, touchedTitle: !!s.title,
+    travel: !!s.travel, travel_h: toHrs(s.travel_min ?? 0), full: existing ? isFull(s) : !!stype(s.type_id ?? S.session_types[0]?.id)?.full_day, note: s.note || '', billing: s.billing || null, touchedBill: !!existing, newClient: '', touchedLen: s.planned_min != null, touchedTitle: !!s.title,
   };
   const opt = (k, v, label, extra = '') => `<button type="button" class="opt ${f[k] === v ? 'on' : ''}" data-opt="${k}" data-v="${v}" ${extra}>${label}</button>`;
   const draw = () => {
     const e = f.client_id && f.type_id ? estSession(f.type_id, f.client_id) : { min: null };
     if (!f.touchedLen && e.min) f.planned = toHrs(e.min);
+    if (!f.touchedBill) f.billing = f.client_id && f.client_id !== '__new' ? defaultBilling(f.client_id, f.type_id) : 'hourly';
     const ty = stype(f.type_id);
     if (!f.touchedTitle && ty) f.title = ty.name;
     modal(`
@@ -1623,6 +1625,8 @@ function openNewSession(existing) {
       <div class="field"><label>Follow-up / write-up (hours)</label><input id="ns-follow" type="number" step="0.25" min="0" value="${f.follow}"></div>
       <div class="field"><label>Full day block out?</label><div class="opts">${stype(f.type_id)?.full_day ? '<button type="button" class="opt on" disabled>Yes, always for this type</button>' : opt('full', true, 'Yes') + opt('full', false, 'No')}</div></div>
       <div class="field"><label>Travel required?</label><div class="opts">${opt('travel', true, 'Yes')}${opt('travel', false, 'No')}</div></div>
+      <div class="field full"><label>Billing</label><div class="opts">${opt('billing', 'hourly', 'Hourly')}${opt('billing', 'retainer', 'Covered by retainer')}</div>
+        <div class="muted small">${f.billing === 'retainer' ? 'No extra charge and no invoice step. Time still counts toward the retainer hours.' : 'Logged time goes to To invoice.'}</div></div>
       ${f.travel ? `<div class="field"><label>Travel each way (hours)</label><input id="ns-trv" type="number" step="0.25" min="0" value="${f.travel_h}"></div>` : ''}
       <div class="field full"><label>Notes</label><textarea id="ns-note" rows="2">${esc(f.note)}</textarea></div>
     </div>
@@ -1649,7 +1653,7 @@ function openNewSession(existing) {
     $('#ns-len').addEventListener('input', () => (f.touchedLen = true));
     $('#nsf').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-opt]'); if (!b) return;
-      sync(); const k = b.dataset.opt; f[k] = k === 'travel' || k === 'full' ? b.dataset.v === 'true' : b.dataset.v;
+      sync(); const k = b.dataset.opt; if (k === 'billing') f.touchedBill = true; f[k] = k === 'travel' || k === 'full' ? b.dataset.v === 'true' : b.dataset.v;
       if (k === 'type_id') f.full = !!stype(f.type_id)?.full_day || (f.full && !stype(f.type_id)?.full_day && existing ? f.full : false);
       draw();
       if (k === 'client_id' && f.client_id === '__new') $('#ns-newc')?.focus();
@@ -1668,7 +1672,7 @@ function openNewSession(existing) {
           S.clients.push(c); f.client_id = c.id;
         }
         const row = { client_id: f.client_id, type_id: f.type_id || null, title: f.title.trim() || 'Session', date: f.date, start_time: f.start_time || null,
-          planned_min: toMin(f.planned), prep_min: toMin(f.prep) || 0, follow_min: toMin(f.follow) || 0, travel: f.travel, travel_min: f.travel ? toMin(f.travel_h) || 0 : 0, full_day: f.full || !!stype(f.type_id)?.full_day, note: f.note.trim() || null };
+          planned_min: toMin(f.planned), prep_min: toMin(f.prep) || 0, follow_min: toMin(f.follow) || 0, travel: f.travel, travel_min: f.travel ? toMin(f.travel_h) || 0 : 0, full_day: f.full || !!stype(f.type_id)?.full_day, billing: f.billing || 'hourly', note: f.note.trim() || null };
         if (existing) Object.assign(existing, await db.update('sessions', existing.id, row));
         else { const [n] = await db.insert('sessions', row); S.sessions.push(n); S.sel = n.id; S.selType = 'session'; }
         closeModal();
@@ -1721,26 +1725,24 @@ function consultSettingsHTML() {
 }
 function openClientModal(c) {
   const f = { name: c?.name || '', colour: c?.colour || PALETTE.find((p) => !S.clients.some((x) => x.colour.toLowerCase() === p.toLowerCase())) || PALETTE[0],
-    billing: c?.billing || 'hourly', rate: c?.hourly_rate ?? '', ret: c?.retainer_amount ?? '', retH: c?.retainer_hours ?? '' };
+    rate: c?.hourly_rate ?? '', ret: c?.retainer_amount ?? '', retH: c?.retainer_hours ?? '' };
   const draw = () => {
     modal(`<div class="modal-head"><h2>${c ? 'Edit client' : 'New client'}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
     <form id="clf"><div class="modal-body"><div class="grid2">
       <div class="field"><label>Client name</label><input id="cl-name" required maxlength="60" value="${esc(f.name)}"></div>
       <div class="field"><label>Colour</label><input id="cl-colour" type="color" value="${esc(f.colour)}"></div>
-      <div class="field full"><label>Billing</label><div class="opts"><button type="button" class="opt ${f.billing === 'hourly' ? 'on' : ''}" data-bill="hourly">Hourly rate</button><button type="button" class="opt ${f.billing === 'retainer' ? 'on' : ''}" data-bill="retainer">Retainer</button></div></div>
-      ${f.billing === 'hourly' ? `<div class="field"><label>Hourly rate ($, ex GST)</label><input id="cl-rate" type="number" min="0" step="0.01" value="${esc(f.rate)}"></div>
-      <div class="field full muted small">Logged time × rate shows on the Billing panel. Sessions go to "To invoice" once logged.</div>`
-      : `<div class="field"><label>Retainer per month ($, ex GST)</label><input id="cl-ret" type="number" min="0" step="0.01" value="${esc(f.ret)}"></div>
+      <div class="field"><label>Hourly rate ($, ex GST)</label><input id="cl-rate" type="number" min="0" step="0.01" value="${esc(f.rate)}"></div>
+      <div class="field"></div>
+      <div class="field"><label>Retainer per month ($) <span class="muted">(optional)</span></label><input id="cl-ret" type="number" min="0" step="0.01" value="${esc(f.ret)}"></div>
       <div class="field"><label>Hours included per month <span class="muted">(optional)</span></label><input id="cl-reth" type="number" min="0" step="0.5" value="${esc(f.retH)}"></div>
-      <div class="field full muted small">No invoice tasks are created for retainer sessions. Once logged they go straight to the archive, and the Billing panel tracks hours used this month against the retainer.</div>`}
+      <div class="field full muted small">Each session is marked Hourly or Covered by retainer when it's booked. Hourly sessions go to To invoice at this rate. Retainer sessions have no invoice step and count toward the monthly hours.</div>
     </div><div class="form-err" id="cl-err"></div></div>
     <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">${c ? 'Save' : 'Add client'}</button></div></form>`);
-    const sync = () => { f.name = $('#cl-name').value; f.colour = $('#cl-colour').value; if ($('#cl-rate')) f.rate = $('#cl-rate').value; if ($('#cl-ret')) { f.ret = $('#cl-ret').value; f.retH = $('#cl-reth').value; } };
-    $('#clf').addEventListener('click', (e) => { const b = e.target.closest('[data-bill]'); if (!b) return; sync(); f.billing = b.dataset.bill; draw(); });
+    const sync = () => { f.name = $('#cl-name').value; f.colour = $('#cl-colour').value; f.rate = $('#cl-rate').value; f.ret = $('#cl-ret').value; f.retH = $('#cl-reth').value; };
     $('#clf').onsubmit = async (e) => {
       e.preventDefault(); sync();
       const num = (v) => (v === '' || v == null ? null : Number(v));
-      const row = { name: f.name.trim(), colour: f.colour, billing: f.billing, hourly_rate: f.billing === 'hourly' ? num(f.rate) : c?.hourly_rate ?? null, retainer_amount: f.billing === 'retainer' ? num(f.ret) : c?.retainer_amount ?? null, retainer_hours: f.billing === 'retainer' ? num(f.retH) : c?.retainer_hours ?? null };
+      const row = { name: f.name.trim(), colour: f.colour, hourly_rate: num(f.rate), retainer_amount: num(f.ret), retainer_hours: num(f.retH) };
       try {
         if (c) Object.assign(c, await db.update('clients', c.id, row));
         else { const [n] = await db.insert('clients', { ...row, sort: S.clients.length + 1 }); S.clients.push(n); }
