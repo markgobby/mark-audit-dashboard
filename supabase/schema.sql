@@ -98,3 +98,45 @@ begin
                      with check ((select auth.uid()) = user_id)$p$, t);
   end loop;
 end $$;
+
+-- v2 (18 Dec 2026): consulting, time tracking, workload
+create table if not exists public.clients (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null, colour text not null default '#7A3E9D', sort int not null default 0,
+  created_at timestamptz not null default now());
+create table if not exists public.session_types (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null, default_min int, full_day boolean not null default false, sort int not null default 0);
+create table if not exists public.sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  client_id uuid not null references public.clients on delete restrict,
+  type_id uuid references public.session_types on delete set null,
+  title text not null, date date not null, start_time time,
+  planned_min int not null default 60, prep_min int not null default 0, follow_min int not null default 0,
+  travel boolean not null default false, travel_min int not null default 0,
+  actual_min int, actual_extra_min int, actual_travel_min int,
+  done_at timestamptz, invoiced_at timestamptz, paid_at timestamptz,
+  note text, created_at timestamptz not null default now());
+create table if not exists public.leave_days (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  date date not null, unique (user_id, date));
+create table if not exists public.prefs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade unique,
+  day_hours numeric[] not null default '{10,10,10,10,10,0,0}', sort int not null default 0);
+alter table public.actions add column if not exists time_min int;
+alter table public.actions add column if not exists time_skipped boolean not null default false;
+alter table public.templates add column if not exists est_min int;
+create index if not exists sessions_user_date_idx on public.sessions (user_id, date);
+create index if not exists sessions_client_idx on public.sessions (client_id);
+create index if not exists sessions_type_idx on public.sessions (type_id);
+do $$ declare t text; begin
+  foreach t in array array['clients','session_types','sessions','leave_days','prefs'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists owner_all on public.%I', t);
+    execute format($p$create policy owner_all on public.%I for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)$p$, t);
+  end loop; end $$;

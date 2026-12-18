@@ -2,7 +2,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_ANON_KEY;
-const TABLES = ['companies', 'templates', 'audits', 'actions', 'roles', 'audit_types'];
+const TABLES = ['companies', 'templates', 'audits', 'actions', 'roles', 'audit_types', 'clients', 'session_types', 'sessions', 'leave_days', 'prefs'];
 let sb = null;
 
 export async function init() {
@@ -50,7 +50,7 @@ export async function loadAll() {
   const out = {};
   await Promise.all(TABLES.map(async (t) => {
     let q = sb.from(t).select('*').limit(10000);
-    if (t !== 'audits') q = q.order('sort');
+    if (!['audits', 'sessions', 'leave_days'].includes(t)) q = q.order('sort');
     const { data, error } = await q;
     if (error) throw error;
     out[t] = data;
@@ -85,6 +85,7 @@ export async function remove(table, id) {
     const db = demoDb(); db[table] = db[table].filter(r => r.id !== id);
     if (table === 'audits') db.actions = db.actions.filter(a => a.audit_id !== id);
     if (table === 'companies') db.templates = db.templates.filter(t => t.company_id !== id);
+    if (table === 'session_types') db.sessions.forEach(x => { if (x.type_id === id) x.type_id = null; });
     demoSave(db); return;
   }
   const { error } = await sb.from(table).delete().eq('id', id);
