@@ -2,7 +2,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_ANON_KEY;
-const TABLES = ['companies', 'templates', 'audits', 'actions', 'roles', 'audit_types', 'clients', 'session_types', 'sessions', 'leave_days', 'prefs'];
+const TABLES = ['companies', 'templates', 'audits', 'actions', 'roles', 'audit_types', 'clients', 'session_types', 'sessions', 'leave_days', 'prefs', 'feedback'];
 let sb = null;
 
 export async function init() {
@@ -50,7 +50,7 @@ export async function loadAll() {
   const out = {};
   await Promise.all(TABLES.map(async (t) => {
     let q = sb.from(t).select('*').limit(10000);
-    if (!['audits', 'sessions', 'leave_days'].includes(t)) q = q.order('sort');
+    if (!['audits', 'sessions', 'leave_days', 'feedback'].includes(t)) q = q.order('sort');
     const { data, error } = await q;
     if (error) throw error;
     out[t] = data;

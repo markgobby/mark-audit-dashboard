@@ -59,7 +59,7 @@ const $ = (sel, el = document) => el.querySelector(sel);
 /* ================= State ================= */
 const S = {
   companies: [], templates: [], audits: [], actions: [], roles: [], audit_types: [], clients: [], session_types: [], sessions: [], leave_days: [], prefs: null, prefsRows: [],
-  view: 'overview', sel: null, selType: 'audit', filter: 'all', cfilter: 'all', q: '', cq: '', archQ: '',
+  view: 'overview', fbTab: 'outstanding', fb: { area: 'General', kind: 'Change', priority: 'Normal', body: '' }, sel: null, selType: 'audit', filter: 'all', cfilter: 'all', q: '', cq: '', archQ: '',
   cal: { range: '1M', offset: 0, pick: null },
   edit: {},          // settings drafts by company id
   editingDate: null, // action id whose date is being edited
@@ -238,7 +238,7 @@ function renderShell() {
   <header class="top">
     <div class="brand"><img src="assets/mark.png" alt=""><div class="brand-text"><b>MARK GOBBY</b><span>Audit Dashboard</span></div></div>
     <nav class="nav">
-      ${[['overview', 'Overview'], ['dashboard', 'Audits'], ['consult', 'Consulting'], ['archive', 'Archive'], ['settings', 'Settings']].map(([v, l]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}">${l}</button>`).join('')}
+      ${[['overview', 'Overview'], ['dashboard', 'Audits'], ['consult', 'Consulting'], ['archive', 'Archive'], ['feedback', 'Feedback'], ['settings', 'Settings']].map(([v, l]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}">${l}</button>`).join('')}
     </nav>
     <div class="spacer"></div>
     ${db.DEMO ? '<span class="demo-pill">DEMO</span>' : ''}
@@ -248,7 +248,7 @@ function renderShell() {
   <main id="view"></main>
   <aside class="drawer" id="drawer" aria-label="Audit detail"></aside>
   <button class="fab" data-a="new" aria-label="New">+</button>
-  <nav class="tabbar">${[['overview', 'Overview', '◎'], ['dashboard', 'Audits', '▤'], ['consult', 'Consulting', '◷'], ['archive', 'Archive', '▣'], ['settings', 'Settings', '⚙']].map(([v, l, i]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
+  <nav class="tabbar">${[['overview', 'Overview', '◎'], ['dashboard', 'Audits', '▤'], ['consult', 'Consulting', '◷'], ['archive', 'Archive', '▣'], ['feedback', 'Feedback', '✎'], ['settings', 'Settings', '⚙']].map(([v, l, i]) => `<button data-a="view" data-v="${v}" class="${S.view === v ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
   renderView();
   renderDrawer();
 }
@@ -261,6 +261,7 @@ function renderView() {
   else if (S.view === 'dashboard') v.innerHTML = dashboardHTML();
   else if (S.view === 'consult') v.innerHTML = consultHTML();
   else if (S.view === 'archive') v.innerHTML = archiveHTML();
+  else if (S.view === 'feedback') v.innerHTML = feedbackHTML();
   else v.innerHTML = settingsHTML();
   renderData();
 }
@@ -273,6 +274,7 @@ function renderData() {
 function refresh() { // re-render data-driven parts without losing view state
   renderData();
   if (S.view === 'archive') $('#view').innerHTML = archiveHTML();
+  if (S.view === 'feedback') { const y = scrollY, d = $('#fb-body')?.value; $('#view').innerHTML = feedbackHTML(); if (d != null) $('#fb-body').value = d; scrollTo(0, y); }
   if (S.view === 'settings') { const y = scrollY; $('#view').innerHTML = settingsHTML(); scrollTo(0, y); }
   renderDrawer();
 }
@@ -734,6 +736,67 @@ function stepHTML(x, current) {
 }
 
 /* ================= Archive ================= */
+/* ================= Feedback ================= */
+const FB_AREAS = ['General', 'Overview', 'Audits', 'Consulting', 'Archive', 'Settings'];
+const FB_STATUS = { outstanding: 'Outstanding', implemented: 'Implemented', not_required: 'Not required' };
+const fbWho = () => localStorage.getItem('mg_fb_who') || 'Mark';
+function feedbackHTML() {
+  const f = S.fb, list = S.feedback || [], tab = S.fbTab;
+  const n = (st) => list.filter((x) => x.status === st).length;
+  const chips = (k, opts) => opts.map((o) => `<button type="button" class="opt ${f[k] === o ? 'on' : ''}" data-fbo="${k}" data-v="${o}">${o}</button>`).join('');
+  const rank = { High: 0, Normal: 1, Low: 2 };
+  const shown = list.filter((x) => tab === 'all' || x.status === tab).sort((a, b) => tab === 'outstanding' ? (rank[a.priority] - rank[b.priority]) || a.created_at.localeCompare(b.created_at) : (b.resolved_at || b.created_at).localeCompare(a.resolved_at || a.created_at));
+  const card = (x) => `<div class="fb-card st-${x.status}">
+      <div class="fb-top"><span class="fb-kind k-${x.kind.toLowerCase()}">${x.kind}</span><span class="muted small">${esc(x.area)} · ${esc(x.author || '')} · ${fmt(x.created_at.slice(0, 10), { year: 'numeric' })}</span>${x.priority === 'High' ? '<span class="fb-hi">High</span>' : ''}<div class="spacer"></div><span class="fb-st">${FB_STATUS[x.status]}${x.resolved_at && x.status !== 'outstanding' ? ' · ' + fmt(x.resolved_at.slice(0, 10)) : ''}</span></div>
+      <div class="fb-text">${esc(x.body).replace(/\n/g, '<br>')}</div>
+      ${x.response ? `<div class="fb-resp"><b>Update:</b> ${esc(x.response).replace(/\n/g, '<br>')}</div>` : ''}
+      <div class="fb-btns"><button class="link-btn" data-a="fbedit" data-id="${x.id}">Edit</button>${x.status === 'outstanding' ? `<button class="link-btn" data-a="fbdel" data-id="${x.id}">Delete</button>` : `<button class="link-btn" data-a="fbreopen" data-id="${x.id}">Reopen</button>`}</div>
+    </div>`;
+  return `
+  <div class="page">
+    <h1>Feedback</h1><p class="muted">Anything annoying, broken or missing, write it here as you go. It's reviewed daily and each item is marked Implemented, Not required, or stays Outstanding with an update.</p>
+    <div class="panel"><form id="fbf" class="fb-form">
+      <textarea id="fb-body" rows="3" required maxlength="2000" placeholder="What should change? e.g. 'Let me drag a session to a new day on the calendar'">${esc(f.body)}</textarea>
+      <div class="fb-opts"><div><label>Area</label><div class="opts">${chips('area', FB_AREAS)}</div></div>
+        <div><label>Type</label><div class="opts">${chips('kind', ['Bug', 'Change', 'Idea'])}</div></div>
+        <div><label>Priority</label><div class="opts">${chips('priority', ['Low', 'Normal', 'High'])}</div></div>
+        <div><label>From</label><div class="opts">${['Mark', 'Michael'].map((w) => `<button type="button" class="opt ${fbWho() === w ? 'on' : ''}" data-fbwho="${w}">${w}</button>`).join('')}</div></div></div>
+      <div class="fb-foot"><button class="btn btn-green" type="submit">Add feedback</button></div>
+    </form></div>
+    <div class="panel">
+      <div class="panel-head"><div class="seg">${[['outstanding', 'Outstanding'], ['implemented', 'Implemented'], ['not_required', 'Not required'], ['all', 'All']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-a="fbtab" data-v="${k}">${l} <span class="seg-n">${k === 'all' ? list.length : n(k)}</span></button>`).join('')}</div></div>
+      <div class="fb-list">${shown.length ? shown.map(card).join('') : `<div class="empty"><h3>${tab === 'outstanding' ? 'Nothing outstanding' : 'Nothing here yet'}</h3><p>${tab === 'outstanding' ? 'Add feedback above as you use the dashboard.' : 'Reviewed items land here.'}</p></div>`}</div>
+    </div>
+  </div>`;
+}
+function openFeedbackModal(x) {
+  const opt = (k, v, l) => `<button type="button" class="opt ${x[k] === v ? 'on' : ''}" data-fe="${k}" data-v="${v}">${l}</button>`;
+  const f = { ...x };
+  const draw = () => {
+    modal(`<div class="modal-head"><h2>Feedback</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+    <form id="fef"><div class="modal-body"><div class="grid2">
+      <div class="field full"><label>Feedback</label><textarea id="fe-body" rows="3" required>${esc(f.body)}</textarea></div>
+      <div class="field full"><label>Area</label><div class="opts">${FB_AREAS.map((a) => `<button type="button" class="opt ${f.area === a ? 'on' : ''}" data-fe="area" data-v="${a}">${a}</button>`).join('')}</div></div>
+      <div class="field"><label>Type</label><div class="opts">${['Bug', 'Change', 'Idea'].map((k) => `<button type="button" class="opt ${f.kind === k ? 'on' : ''}" data-fe="kind" data-v="${k}">${k}</button>`).join('')}</div></div>
+      <div class="field"><label>Priority</label><div class="opts">${['Low', 'Normal', 'High'].map((k) => `<button type="button" class="opt ${f.priority === k ? 'on' : ''}" data-fe="priority" data-v="${k}">${k}</button>`).join('')}</div></div>
+      <div class="field full"><label>Status</label><div class="opts">${Object.entries(FB_STATUS).map(([k, l]) => `<button type="button" class="opt ${f.status === k ? 'on' : ''}" data-fe="status" data-v="${k}">${l}</button>`).join('')}</div></div>
+      <div class="field full"><label>Update / reply <span class="muted">(what was done, or why not)</span></label><textarea id="fe-resp" rows="2">${esc(f.response || '')}</textarea></div>
+    </div><div class="form-err" id="fe-err"></div></div>
+    <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Save</button></div></form>`);
+    const sync = () => { f.body = $('#fe-body').value; f.response = $('#fe-resp').value; };
+    $('#fef').addEventListener('click', (e) => { const b = e.target.closest('[data-fe]'); if (!b) return; sync(); f[b.dataset.fe] = b.dataset.v; draw(); });
+    $('#fef').onsubmit = async (e) => {
+      e.preventDefault(); sync();
+      if (!f.body.trim()) return ($('#fe-err').textContent = 'Write the feedback first.');
+      const patch = { body: f.body.trim(), area: f.area, kind: f.kind, priority: f.priority, status: f.status, response: f.response.trim() || null, updated_at: new Date().toISOString(),
+        resolved_at: f.status === 'outstanding' ? null : (x.status === f.status && x.resolved_at) || new Date().toISOString() };
+      try { Object.assign(x, await db.update('feedback', x.id, patch)); closeModal(); refresh(); toast('Feedback saved'); }
+      catch (ex) { $('#fe-err').textContent = ex.message; }
+    };
+  };
+  draw();
+}
+
 function archiveHTML() {
   const q = S.archQ.trim().toLowerCase(), tab = S.archTab || 'audits';
   const has = (...v) => !q || v.some((x) => String(x ?? '').toLowerCase().includes(q));
@@ -1079,8 +1142,21 @@ async function saveStages(a) {
 }
 
 /* ================= Events ================= */
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'fbf') return;
+  e.preventDefault();
+  const body = $('#fb-body').value.trim(); if (!body) return;
+  const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
+  try {
+    const [n] = await db.insert('feedback', { body, area: S.fb.area, kind: S.fb.kind, priority: S.fb.priority, author: fbWho(), status: 'outstanding' });
+    S.feedback.push(n); S.fb.body = ''; S.fb.kind = 'Change'; S.fb.priority = 'Normal'; S.fbTab = 'outstanding'; $('#fb-body').value = ''; refresh(); $('#fb-body').value = ''; toast('Feedback added. Thanks!');
+  } catch (ex) { toast(ex.message, true); btn.disabled = false; }
+});
+
 document.addEventListener('click', async (e) => {
   if (!e.target.closest('#daypop') && !e.target.closest('[data-a=pick]')) closeDayPop();
+  const fo = e.target.closest('[data-fbo], [data-fbwho]');
+  if (fo) { S.fb.body = $('#fb-body')?.value || ''; if (fo.dataset.fbwho) localStorage.setItem('mg_fb_who', fo.dataset.fbwho); else S.fb[fo.dataset.fbo] = fo.dataset.v; refresh(); return; }
   const el = e.target.closest('[data-a]'); if (!el) return;
   if (el.closest('#daypop') && el.dataset.a === 'open') closeDayPop();
   const a = el.dataset.a, id = el.dataset.id, v = el.dataset.v;
@@ -1093,6 +1169,10 @@ document.addEventListener('click', async (e) => {
       case 'newsession': closeModal(); openNewSession(); break;
       case 'cfilter': S.cfilter = v; renderView(); break;
       case 'archtab': S.archTab = v; S.archQ = ''; renderView(); break;
+      case 'fbtab': S.fbTab = v; refresh(); break;
+      case 'fbedit': openFeedbackModal(S.feedback.find((x) => x.id === id)); break;
+      case 'fbreopen': { const x = S.feedback.find((y) => y.id === id); Object.assign(x, await db.update('feedback', x.id, { status: 'outstanding', resolved_at: null, updated_at: new Date().toISOString() })); refresh(); toast('Back to Outstanding'); break; }
+      case 'fbdel': { const x = S.feedback.find((y) => y.id === id); confirmModal('Delete feedback', `<p>Delete this feedback? This can't be undone.</p>`, 'Delete', async () => { await db.remove('feedback', x.id); S.feedback = S.feedback.filter((y) => y.id !== x.id); refresh(); toast('Feedback deleted'); }); break; }
       case 'sreopen': { const s = S.sessions.find((x) => x.id === id); Object.assign(s, await db.update('sessions', s.id, { paid_at: null })); refresh(); toast(`${s.title} back in Consulting (awaiting payment)`); break; }
       case 'opens': S.sel = id; S.selType = 'session'; renderDrawer(); if (S.view === 'consult') renderConsult(); break;
       case 'logsession': openLogModal(S.sessions.find((x) => x.id === id)); break;
