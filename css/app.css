@@ -615,3 +615,9 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
 .seg-n { font-size: 10px; opacity: .7; margin-left: 3px; }
 .arch-btns { text-align: right; white-space: nowrap; }
 @media (max-width: 720px) { .arch-search { max-width: none; width: 100%; } .arch-table th, .arch-table td { padding: 8px 6px; } }
+
+/* Client billing */
+.bill-type { font-size: 11px; color: var(--muted); margin-left: auto; }
+.link-btn { border: 0; background: none; color: var(--green-3); font-weight: 600; font-size: 12px; padding: 0 2px; text-decoration: underline; cursor: pointer; }
+.bill-warn { font-size: 12px; color: var(--amber); padding-top: 4px; }
+.ret-bar { margin: 4px 0 2px; }

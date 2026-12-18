@@ -141,3 +141,8 @@ do $$ declare t text; begin
     execute format($p$create policy owner_all on public.%I for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)$p$, t);
   end loop; end $$;
 alter table public.sessions add column if not exists full_day boolean not null default false;
+-- v2.2 client billing
+alter table public.clients add column if not exists billing text not null default 'hourly' check (billing in ('hourly','retainer'));
+alter table public.clients add column if not exists hourly_rate numeric;
+alter table public.clients add column if not exists retainer_amount numeric;
+alter table public.clients add column if not exists retainer_hours numeric;
