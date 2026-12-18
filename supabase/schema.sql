@@ -146,3 +146,5 @@ alter table public.clients add column if not exists billing text not null defaul
 alter table public.clients add column if not exists hourly_rate numeric;
 alter table public.clients add column if not exists retainer_amount numeric;
 alter table public.clients add column if not exists retainer_hours numeric;
+-- v2.3 billing is per session (client keeps hourly rate + optional retainer)
+alter table public.sessions add column if not exists billing text not null default 'hourly' check (billing in ('hourly','retainer'));
