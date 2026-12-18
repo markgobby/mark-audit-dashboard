@@ -563,7 +563,7 @@ function evTip(e) {
       + `<span>${s.done_at ? `Logged: ${fmtH(billable(s))} billable` : `Planned ${fmtH(s.planned_min)}${s.prep_min + s.follow_min ? ` + ${fmtH(s.prep_min + s.follow_min)} prep / write-up` : ''}${s.travel ? ` · travel ${fmtH(s.travel_min)} each way` : ''}`}</span>`
       + (!s.done_at && est.min ? `<span class="tp-m">${esc(estLabel(est))}</span>` : '') + (!s.done_at && s.date < t ? '<span class="tp-r">Time not logged yet</span>' : '');
   }
-  const { x, a } = e, c = co(a.company_id), est = estAction(x.name, a.company_id);
+  const { x, a } = e, c = co(a.company_id), est = estFor(x);
   return `<b>${esc(x.name)}</b><span class="tp-sub"><i style="background:${c.colour}"></i>${esc(c.code)} · ${esc(a.audit_no)} · ${esc(a.audit_type)} · ${esc(roleName(a.role))}</span>`
     + `<span>Due ${fmtLong(x.due_date)}${isS2(x) ? ` · Stage 2 ${s2Label(a)}` : ''}</span>`
     + (x.done_at ? `<span class="tp-g">Done ${fmt(x.done_at.slice(0, 10))}${x.time_min != null ? ` · took ${fmtH(x.time_min)}` : ''}</span>` : `<span>${x.due_date < t ? `<span class="tp-r">${rel(x.due_date)}</span>` : rel(x.due_date)}${est.min ? ` · ${esc(estLabel(est))}` : ''}</span>`)
@@ -697,7 +697,7 @@ function renderDrawer() {
           <div class="lbl">${i.next ? 'Next action' : 'To tick off'}</div>
           <div class="nm"><span>${esc(current.name)}</span>${current.due_date ? `<span class="due ${dueClass(current.due_date)}">${rel(current.due_date)}</span>` : ''}</div>
           ${current.due_date ? `<div class="muted small">${fmtLong(current.due_date)}</div>` : ''}
-          ${current.kind === 'dated' ? (() => { const e = estAction(current.name, a.company_id); return `<div class="time-row"><div class="field"><label>Time taken (hours)</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div><span class="muted small">${esc(estLabel(e))}</span></div>`; })() : ''}
+          ${current.kind === 'dated' ? (() => { const e = estFor(current); return `<div class="time-row"><div class="field"><label>${e.days > 1 ? `Total time over ${e.days} days (hours)` : 'Time taken (hours)'}</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div><span class="muted small">${esc(estLabel(e))}</span></div>`; })() : ''}
           <textarea id="donenote" placeholder="Optional note…"></textarea>
           <div class="done-btns">${current.kind === 'dated' ? `<button class="btn" data-a="skipdone" data-id="${current.id}">Skip time</button>` : ''}<button class="btn btn-green" data-a="done" data-id="${current.id}">✓ Mark done</button></div>
         </div>` : `<div class="done-box">All actions complete${a.archived_at ? ' · archived' : ''}</div>`}
@@ -730,7 +730,7 @@ function stepHTML(x, current) {
   return `
     <div class="step ${isDone ? 'is-done' : ''} ${current && current.id === x.id ? 'is-next' : ''}">
       <button class="chk" data-a="toggle" data-id="${x.id}" aria-label="${isDone ? 'Undo' : 'Mark done'}: ${esc(x.name)}">${isDone ? '✓' : ''}</button>
-      <div><div class="s-name">${esc(x.name)}</div><div class="s-sub">${isDone ? `Done ${fmt(x.done_at.slice(0, 10))}${x.time_min != null ? ` · took ${fmtH(x.time_min)}` : ''}${x.kind === 'dated' ? (() => { const e = estAction(x.name, S.audits.find((a) => a.id === x.audit_id)?.company_id); return e.min ? ` (est ${fmtH(e.min)})` : ''; })() : ''}` : `${src}${x.kind === 'dated' ? (() => { const e = estAction(x.name, S.audits.find((a) => a.id === x.audit_id)?.company_id); return e.min ? ` · est ${fmtH(e.min)}` : ''; })() : ''}`}</div>${x.note ? `<div class="s-note">${esc(x.note)}</div>` : ''}</div>
+      <div><div class="s-name">${esc(x.name)}</div><div class="s-sub">${isDone ? `Done ${fmt(x.done_at.slice(0, 10))}${x.time_min != null ? ` · took ${fmtH(x.time_min)}` : ''}${x.kind === 'dated' ? (() => { const e = estFor(x); return e.min ? ` (est ${fmtH(e.min)})` : ''; })() : ''}` : `${src}${x.kind === 'dated' ? (() => { const e = estFor(x); return e.min ? ` · est ${fmtH(e.min)}` : ''; })() : ''}`}</div>${x.note ? `<div class="s-note">${esc(x.note)}</div>` : ''}</div>
       <div>${date}</div>
     </div>`;
 }
@@ -973,7 +973,7 @@ function companyCard(c) {
           <td>${r.kind === 'dated' ? `<select data-r="anchor"><option value="S1" ${r.anchor === 'S1' ? 'selected' : ''}>Stage 1</option><option value="S2" ${r.anchor === 'S2' ? 'selected' : ''}>Stage 2</option></select>` : '<span class="muted">–</span>'}</td>
           <td>${r.kind === 'dated' ? `<input type="number" data-r="offset_days" value="${r.offset_days}">` : ''}</td>
           <td><div class="roles">${Object.keys(ROLES).map((k) => `<button class="role-t ${r.roles.includes(k) ? 'on' : ''}" data-a="tplrole" data-v="${k}" title="${esc(ROLES[k])}">${esc(k)}</button>`).join('')}</div></td>
-          <td>${r.kind === 'dated' ? `<input type="number" step="0.25" min="0" class="est-in" data-r="est_h" value="${r.est_h ?? toHrs(r.est_min)}">` : ''}</td>
+          <td>${r.kind === 'dated' ? `<input type="number" step="0.25" min="0" class="est-in" data-r="est_h" value="${r.est_h ?? toHrs(r.est_min)}">${r.anchor === 'S2' && Number(r.offset_days) === 0 ? '<span class="muted small" title="Multiplied by the number of Stage 2 days"> /day</span>' : ''}` : ''}</td>
           <td class="when">${r.kind === 'dated' ? `${r.offset_days > 0 ? r.offset_days + 'd after' : r.offset_days < 0 ? -r.offset_days + 'd before' : 'On'} ${r.anchor === 'S1' ? 'S1' : 'S2'}` : 'Any time'}</td>
           <td><button class="icon-btn btn-danger" style="width:28px;height:28px" data-a="tpldel" aria-label="Remove">✕</button></td>
         </tr>`).join('')}
@@ -1332,10 +1332,20 @@ function estimate(hist, guess) {
   if (guess != null) return { min: guess, n: last.length, src: 'guess' };
   return { min: null, n: 0, src: null };
 }
+// Stage 2 audit estimates are per day: a 2-day Stage 2 at 8h/day = 16h. History is stored as total, compared per day.
+function auditDays(x, a) {
+  if (!isS2(x) || !a?.stage2) return 1;
+  let n = 0; for (let d = a.stage2; d <= (a.stage2_end || a.stage2) && n < 60; d = addDays(d, 1)) n++;
+  return Math.max(1, n);
+}
+function estFor(x) {
+  const a = S.audits.find((r) => r.id === x.audit_id), e = estAction(x.name, a?.company_id), days = auditDays(x, a);
+  return e.min != null && isS2(x) ? { ...e, perDay: e.min, days, min: e.min * days } : e;
+}
 function estAction(name, companyId) {
-  const coOf = Object.fromEntries(S.audits.map((a) => [a.id, a.company_id]));
-  const hist = S.actions.filter((x) => x.name === name && x.time_min != null && x.done_at && coOf[x.audit_id] === companyId)
-    .sort((a, b) => b.done_at.localeCompare(a.done_at)).map((x) => x.time_min);
+  const byId = Object.fromEntries(S.audits.map((a) => [a.id, a]));
+  const hist = S.actions.filter((x) => x.name === name && x.time_min != null && x.done_at && byId[x.audit_id]?.company_id === companyId)
+    .sort((a, b) => b.done_at.localeCompare(a.done_at)).map((x) => x.time_min / auditDays(x, byId[x.audit_id]));
   const tpl = S.templates.find((t) => t.company_id === companyId && t.name === name);
   return estimate(hist, tpl?.est_min ?? null);
 }
@@ -1344,7 +1354,7 @@ function estSession(typeId, clientId) {
     .sort((a, b) => b.done_at.localeCompare(a.done_at)).map((s) => s.actual_min);
   return estimate(hist, stype(typeId)?.default_min ?? null);
 }
-const estLabel = (e) => (e.min == null ? 'no estimate yet' : `est ${fmtH(e.min)}${e.src === 'history' ? ` (median of ${e.n})` : ' (starting guess)'}`);
+const estLabel = (e) => (e.min == null ? 'no estimate yet' : `est ${fmtH(e.min)}${e.perDay != null ? ` (${fmtH(e.perDay)}/day × ${e.days} day${e.days === 1 ? '' : 's'})` : ''}${e.src === 'history' ? ` (median of ${e.n})` : ' (starting guess)'}`);
 
 const dayHours = () => S.prefs?.day_hours || [10, 10, 10, 10, 10, 0, 0];
 const dayCap = (d) => (isLeave(d) ? 0 : Number(dayHours()[(toD(d).getUTCDay() + 6) % 7]) * 60);
@@ -1491,7 +1501,7 @@ function weekItem(i) {
     return `<div class="todo" style="--c:${c.colour}"><button class="chk" data-a="logsession" data-id="${s.id}" aria-label="Log time for ${esc(s.title)}"></button>
       <div class="txt" data-a="opens" data-id="${s.id}"><b><span class="kb c">C</span>${esc(s.title)}</b><span>${esc(c.name)} · ${s.start_time ? hm(s.start_time) + ' · ' : ''}${fmtH(sessionMin(s))}${i.over ? ' · <span class="due over">log time</span>' : ''}</span></div></div>`;
   }
-  const x = i.x, a = S.audits.find((r) => r.id === x.audit_id), c = co(a.company_id), e = estAction(x.name, a.company_id);
+  const x = i.x, a = S.audits.find((r) => r.id === x.audit_id), c = co(a.company_id), e = estFor(x);
   return `<div class="todo" style="--c:${c.colour}"><button class="chk" data-a="quickdone" data-id="${x.id}" aria-label="Mark ${esc(x.name)} done"></button>
     <div class="txt" data-a="open" data-id="${a.id}"><b><span class="kb">A</span>${esc(x.name)}</b><span><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> ${esc(a.audit_no)}${e.min ? ` · est ${fmtH(e.min)}` : ''}${i.over ? ` · <span class="due over">${rel(x.due_date)}</span>` : ''}</span></div></div>`;
 }
@@ -1668,9 +1678,9 @@ function openLogModal(s) {
 
 // Audit task time: asked when ticking off from a list
 function openTimeModal(x) {
-  const a = S.audits.find((r) => r.id === x.audit_id), e = estAction(x.name, a.company_id);
+  const a = S.audits.find((r) => r.id === x.audit_id), e = estFor(x);
   modal(`<div class="modal-head"><h2>${esc(x.name)}</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
-    <div class="modal-body"><div class="field"><label>Time taken (hours)</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div>
+    <div class="modal-body"><div class="field"><label>${e.days > 1 ? `Total time over ${e.days} days (hours)` : 'Time taken (hours)'}</label><input type="number" step="0.25" min="0" id="donetime" placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div>
     <p class="muted small">${esc(a.audit_no)} · ${esc(estLabel(e))}</p></div>
     <div class="modal-foot"><button class="btn" data-a="skipdone" data-id="${x.id}">Skip time</button><button class="btn btn-green" data-a="done" data-id="${x.id}">✓ Mark done</button></div>`);
 }
