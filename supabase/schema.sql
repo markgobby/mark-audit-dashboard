@@ -34,7 +34,8 @@ create table if not exists public.audits (
   audit_type  text not null,                  -- from audit_types
   role        text not null,                  -- code from roles
   stage1      date not null,
-  stage2      date not null,
+  stage2      date not null,                  -- Stage 2 start
+  stage2_end  date,                           -- optional, for multi-day Stage 2
   notes       text,
   archived_at timestamptz,
   created_at  timestamptz not null default now()
@@ -75,6 +76,7 @@ create table if not exists public.audit_types (
 -- Roles and audit types are user-editable (v1.1): drop the old fixed-value checks
 alter table public.audits drop constraint if exists audits_audit_type_check;
 alter table public.audits drop constraint if exists audits_role_check;
+alter table public.audits add column if not exists stage2_end date;
 
 create index if not exists actions_audit_idx on public.actions (audit_id);
 create index if not exists actions_due_idx   on public.actions (user_id, due_date) where done_at is null;

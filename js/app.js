@@ -154,10 +154,17 @@ function buildActions(audit) {
       audit_id: audit.id, sort: i + 1, name: t.name, kind: t.kind,
       anchor: t.kind === 'dated' ? t.anchor : null,
       offset_days: t.kind === 'dated' ? t.offset_days : null,
-      due_date: t.kind === 'dated' ? addDays(t.anchor === 'S1' ? audit.stage1 : audit.stage2, t.offset_days) : null,
+      due_date: t.kind === 'dated' ? addDays(anchorDate(audit, t.anchor, t.offset_days), t.offset_days) : null,
       manual: false, done_at: null, note: null,
     }));
 }
+
+// Stage 2 can run over several days: actions before/on Stage 2 count from its start, actions after it count from its end.
+function anchorDate(audit, anchor, offset) {
+  if (anchor === 'S1') return audit.stage1;
+  return offset > 0 ? (audit.stage2_end || audit.stage2) : audit.stage2;
+}
+const s2Label = (a, o = {}) => a.stage2_end && a.stage2_end !== a.stage2 ? `${fmt(a.stage2, o)}–${fmt(a.stage2_end, o)}` : fmt(a.stage2, o);
 
 function applyCompanyColours() {
   S.companies.forEach((c) => document.documentElement.style.setProperty(`--co-${c.code}`, c.colour));
@@ -299,7 +306,7 @@ function auditCard(a, i) {
     <div class="ac-top"><span class="co-badge">${esc(i.c.code)}</span><span class="ac-no">${esc(a.audit_no)}</span><span class="ac-meta">${esc(a.audit_type)} · ${esc(roleName(a.role))}</span></div>
     <div class="ac-next">${nx}</div>
     <div class="progress"><i style="width:${i.pct}%"></i></div>
-    <div class="ac-foot"><span>${i.headsUp !== null ? `<span class="headsup">⚑ Heads-up: first action ${i.headsUp === 0 ? 'today' : `in ${i.headsUp}d`}</span>` : `S1 ${fmt(a.stage1)} · S2 ${fmt(a.stage2)}`}</span><span>${i.done}/${i.total}</span></div>
+    <div class="ac-foot"><span>${i.headsUp !== null ? `<span class="headsup">⚑ Heads-up: first action ${i.headsUp === 0 ? 'today' : `in ${i.headsUp}d`}</span>` : `S1 ${fmt(a.stage1)} · S2 ${s2Label(a)}`}</span><span>${i.done}/${i.total}</span></div>
   </button>`;
 }
 
@@ -482,9 +489,17 @@ function calEvents() {
   return map;
 }
 
-// Stage 2 audit day: highlighted bright yellow across every calendar view
+// Stage 2 audit days (start to end): highlighted bright yellow across every calendar view
 const isS2 = (x) => x.kind === 'dated' && x.anchor === 'S2' && Number(x.offset_days) === 0;
-const s2Day = (list) => (list || []).some((e) => isS2(e.x)) ? 's2' : '';
+let S2DAYS = new Set();
+function s2Days() {
+  const set = new Set();
+  activeAudits().filter((a) => S.filter === 'all' || a.company_id === S.filter).forEach((a) => {
+    for (let d = a.stage2, end = a.stage2_end || a.stage2, n = 0; d <= end && n < 60; d = addDays(d, 1), n++) set.add(d);
+  });
+  return set;
+}
+const s2Day = (d) => (S2DAYS.has(d) ? 's2' : '');
 
 function evHTML({ x, a }) {
   const c = co(a.company_id);
@@ -496,6 +511,7 @@ function renderCalendar() {
   const el = $('#cal'); if (!el) return;
   const { range, offset } = S.cal;
   const t = today(), ev = calEvents();
+  S2DAYS = s2Days();
   let body = '', title = '';
 
   if (range === 'W') {
@@ -503,7 +519,7 @@ function renderCalendar() {
     title = `${fmt(start)} – ${fmt(addDays(start, 6), { year: 'numeric' })}`;
     body = `<div class="week">${[...Array(7)].map((_, i) => {
       const d = addDays(start, i);
-      return `<div class="wday ${d === t ? 'today' : ''} ${s2Day(ev[d])}"><div class="dh">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b></div>${(ev[d] || []).map(evHTML).join('') || ''}</div>`;
+      return `<div class="wday ${d === t ? 'today' : ''} ${s2Day(d)}"><div class="dh">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b></div>${(ev[d] || []).map(evHTML).join('') || ''}</div>`;
     }).join('')}</div>`;
   } else if (range === '1M') {
     const ms = addMonths(monthStart(t), offset);
@@ -513,7 +529,7 @@ function renderCalendar() {
     let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="dow">${d}</div>`).join('');
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(gridStart, i), list = ev[d] || [];
-      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${s2Day(list)}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
+      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${s2Day(d)}"><span class="n">${toD(d).getUTCDate()}</span>${list.slice(0, 2).map(evHTML).join('')}${list.length > 2 ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - 2} more</button>` : ''}</div>`;
     }
     body = `<div class="month" style="grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${cells}</div>`;
   } else {
@@ -542,7 +558,7 @@ function miniMonth(ms, ev) {
   cells += '<span class="md blank"></span>'.repeat(lead);
   for (let i = 0; i < days; i++) {
     const d = addDays(ms, i), list = (ev[d] || []).filter((e) => !e.x.done_at);
-    cells += `<button class="md ${list.length ? 'has' : ''} ${s2Day(ev[d])} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" ${ev[d] ? `data-a="pick" data-d="${d}"` : 'tabindex="-1"'}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i style="--c:${colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
+    cells += `<button class="md ${list.length ? 'has' : ''} ${s2Day(d)} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" ${ev[d] ? `data-a="pick" data-d="${d}"` : 'tabindex="-1"'}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i style="--c:${colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
   }
   return `<div class="mini"><h4>${fmt(ms, { day: undefined, month: 'long', year: 'numeric' })}</h4><div class="mini-grid">${cells}</div></div>`;
 }
@@ -582,7 +598,8 @@ function renderDrawer() {
       <div class="dr-prog"><div class="progress" style="--c:${i.c.colour}"><i style="width:${i.pct}%"></i></div><span>${i.done} of ${i.total} done</span></div>
       <div class="stages">
         <div class="field"><label>Stage 1</label><input type="date" id="s1" value="${a.stage1}"></div>
-        <div class="field"><label>Stage 2</label><input type="date" id="s2" value="${a.stage2}"></div>
+        <div class="field"><label>Stage 2 start</label><input type="date" id="s2" value="${a.stage2}"></div>
+        <div class="field"><label>Stage 2 end <span class="muted">(optional)</span></label><input type="date" id="s2e" value="${a.stage2_end || ''}"></div>
       </div>
       <div id="stage-save" class="hidden" style="margin:-6px 0 14px"><button class="btn btn-green" data-a="savestages">Update stage dates</button> <span class="muted small">Recalculates open actions (hand-edited dates are kept).</span></div>
       ${current ? `
@@ -605,14 +622,14 @@ function renderDrawer() {
     </div>`;
   el.classList.add('open');
   syncScrollLock();
-  const chk = () => $('#stage-save').classList.toggle('hidden', $('#s1').value === a.stage1 && $('#s2').value === a.stage2);
-  $('#s1').oninput = chk; $('#s2').oninput = chk;
+  const chk = () => $('#stage-save').classList.toggle('hidden', $('#s1').value === a.stage1 && $('#s2').value === a.stage2 && $('#s2e').value === (a.stage2_end || ''));
+  $('#s1').oninput = chk; $('#s2').oninput = chk; $('#s2e').oninput = chk;
 }
 
 function stepHTML(x, current) {
   const isDone = !!x.done_at;
   const editing = S.editingDate === x.id;
-  const src = x.kind === 'dated' ? `${x.offset_days >= 0 ? '+' : ''}${x.offset_days}d from ${x.anchor === 'S1' ? 'Stage 1' : 'Stage 2'}` : 'Tick when done';
+  const src = x.kind === 'dated' ? `${x.offset_days >= 0 ? '+' : ''}${x.offset_days}d from ${x.anchor === 'S1' ? 'Stage 1' : x.offset_days > 0 && auditOf(x.audit_id)?.stage2_end ? 'Stage 2 end' : 'Stage 2'}` : 'Tick when done';
   let date = '';
   if (x.kind === 'dated') {
     date = editing
@@ -637,7 +654,7 @@ function archiveHTML() {
     <div class="panel">
       <div class="panel-head"><input class="search" style="margin:0;flex:1;max-width:320px" id="archsearch" type="search" placeholder="Search audit number…" value="${esc(S.archQ)}"><div class="spacer"></div><span class="muted small">${rows.length} archived</span></div>
       ${rows.length ? `<div style="overflow-x:auto"><table class="arch-table"><thead><tr><th>Audit</th><th>Type</th><th class="hide-sm">Role</th><th class="hide-sm">Stage 1</th><th class="hide-sm">Stage 2</th><th>Archived</th><th></th></tr></thead><tbody>
-        ${rows.map((a) => { const c = co(a.company_id); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${esc(roleName(a.role))}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${fmt(a.stage2, { year: 'numeric' })}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
+        ${rows.map((a) => { const c = co(a.company_id); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${esc(roleName(a.role))}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${s2Label(a, { year: 'numeric' })}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="empty"><h3>Nothing archived yet</h3><p>Finished audits will land here.</p></div>`}
     </div>
   </div>`;
@@ -857,19 +874,20 @@ function openNewAudit() {
       <div class="field full"><label>Audit type</label><div class="opts">${TYPES.map((t) => opt('audit_type', t, esc(t))).join('')}</div></div>
       <div class="field full"><label>Your role</label><div class="opts">${Object.entries(ROLES).map(([k, l]) => opt('role', k, esc(l))).join('')}</div></div>
       <div class="field"><label>Stage 1 date</label><input id="na-s1" type="date" required value="${f.stage1 || ''}"></div>
-      <div class="field"><label>Stage 2 date</label><input id="na-s2" type="date" required value="${f.stage2 || ''}"></div>
+      <div class="field"><label>Stage 2 start</label><input id="na-s2" type="date" required value="${f.stage2 || ''}"></div>
+      <div class="field"><label>Stage 2 end <span class="muted">(optional)</span></label><input id="na-s2e" type="date" value="${f.stage2_end || ''}"></div>
     </div>
     <div class="preview" id="na-prev"></div>
     <div class="form-err" id="na-err"></div></div>
     <div class="modal-foot"><button type="button" class="btn" data-a="closemodal">Cancel</button><button class="btn btn-green" type="submit">Add audit</button></div></form>`);
-    const sync = () => { f.audit_no = $('#na-no').value; f.stage1 = $('#na-s1').value; f.stage2 = $('#na-s2').value; preview(); };
+    const sync = () => { f.audit_no = $('#na-no').value; f.stage1 = $('#na-s1').value; f.stage2 = $('#na-s2').value; f.stage2_end = $('#na-s2e').value || null; preview(); };
     const preview = () => {
       const p = $('#na-prev');
-      if (!f.stage1 || !f.stage2) { p.innerHTML = '<span class="muted">Enter both stage dates to preview the deadlines.</span>'; return; }
+      if (!f.stage1 || !f.stage2) { p.innerHTML = '<span class="muted">Enter Stage 1 and Stage 2 start to preview the deadlines.</span>'; return; }
       const rows = buildActions({ ...f, id: 'x' });
       p.innerHTML = `<div style="font-weight:700;margin-bottom:4px">${rows.length} actions will be created</div>` + rows.sort(actionOrder).map((r) => `<div class="row"><span>${esc(r.name)}</span><span class="muted">${r.due_date ? fmt(r.due_date, { weekday: 'short' }) : 'tick'}</span></div>`).join('');
     };
-    ['#na-no', '#na-s1', '#na-s2'].forEach((s) => $(s).addEventListener('input', sync));
+    ['#na-no', '#na-s1', '#na-s2', '#na-s2e'].forEach((s) => $(s).addEventListener('input', sync));
     $('#naf').addEventListener('click', (e) => {
       const b = e.target.closest('[data-opt]'); if (!b) return;
       sync(); f[b.dataset.opt] = b.dataset.v; draw();
@@ -879,9 +897,11 @@ function openNewAudit() {
       const err = $('#na-err');
       if (!f.company_id) return (err.textContent = 'Pick a company.');
       if (f.stage2 < f.stage1) return (err.textContent = 'Stage 2 must be on or after Stage 1.');
+      if (f.stage2_end && f.stage2_end < f.stage2) return (err.textContent = 'Stage 2 end must be on or after its start.');
+      if (f.stage2_end === f.stage2) f.stage2_end = null;
       const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Adding…';
       try {
-        const [a] = await db.insert('audits', { company_id: f.company_id, audit_no: f.audit_no.trim(), audit_type: f.audit_type, role: f.role, stage1: f.stage1, stage2: f.stage2 });
+        const [a] = await db.insert('audits', { company_id: f.company_id, audit_no: f.audit_no.trim(), audit_type: f.audit_type, role: f.role, stage1: f.stage1, stage2: f.stage2, stage2_end: f.stage2_end || null });
         const acts = await db.insert('actions', buildActions(a));
         S.audits.push(a); S.actions.push(...acts);
         closeModal(); S.sel = a.id;
@@ -934,13 +954,14 @@ async function setDone(actionId, done, note) {
 }
 
 async function saveStages(a) {
-  const s1 = $('#s1').value, s2 = $('#s2').value;
-  if (!s1 || !s2) return toast('Both stage dates are needed', true);
+  const s1 = $('#s1').value, s2 = $('#s2').value, s2e = $('#s2e').value;
+  if (!s1 || !s2) return toast('Stage 1 and Stage 2 start are needed', true);
   if (s2 < s1) return toast('Stage 2 must be on or after Stage 1', true);
-  Object.assign(a, await db.update('audits', a.id, { stage1: s1, stage2: s2 }));
+  if (s2e && s2e < s2) return toast('Stage 2 end must be on or after its start', true);
+  Object.assign(a, await db.update('audits', a.id, { stage1: s1, stage2: s2, stage2_end: s2e && s2e !== s2 ? s2e : null }));
   for (const x of actionsOf(a.id)) {
     if (x.kind !== 'dated' || x.done_at || x.manual || !x.anchor) continue;
-    const due = addDays(x.anchor === 'S1' ? s1 : s2, x.offset_days);
+    const due = addDays(anchorDate(a, x.anchor, x.offset_days), x.offset_days);
     if (due !== x.due_date) Object.assign(x, await db.update('actions', x.id, { due_date: due }));
   }
   refresh(); toast('Dates updated');
