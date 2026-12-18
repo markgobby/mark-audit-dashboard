@@ -552,3 +552,16 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
   .half:has(.ev)::after { content: '•'; color: var(--kind-a); font-weight: 700; padding-left: 2px; }
   .half.h-c:has(.ev)::after { color: var(--kind-c); }
 }
+
+/* Overview "This week": audits | consulting side by side, same shading as the calendar */
+.wk-split { display: grid; grid-template-columns: 1fr 1fr; padding: 0 12px 12px; gap: 0; }
+.wk-col { min-width: 0; padding: 4px 8px 8px; }
+.wk-col.wk-a { background: var(--tint-a); border-radius: 8px 0 0 8px; }
+.wk-col.wk-s { background: var(--tint-c); border-radius: 0 8px 8px 0; border-left: 1.5px solid var(--split-line); }
+.wk-h { font: 600 14px var(--head); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); padding: 4px 2px 2px; display: flex; align-items: center; gap: 6px; }
+.wk-h .count { font: 700 11px var(--body); background: rgba(255,255,255,.7); border-radius: 99px; padding: 0 7px; color: var(--muted); }
+.wk-col .wk-day { margin: 8px 2px 0; }
+.wk-col .todo { border-bottom-color: rgba(0,0,0,.08); }
+.wk-col .todo .txt > span { white-space: normal; overflow: visible; line-height: 1.6; }
+.wk-col .none { padding: 8px 2px; font-size: 12px; }
+@media (max-width: 720px) { .wk-split { padding: 0 8px 10px; } .wk-col { padding: 4px 5px 8px; } .wk-col .todo { gap: 6px; } .wk-col .todo .txt b { font-size: 13px; } }

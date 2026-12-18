@@ -1341,9 +1341,12 @@ function renderOverview() {
     ...openA.filter((x) => x.due_date <= wkEnd).map((x) => ({ d: x.due_date < t ? t : x.due_date, over: x.due_date < t, k: 'a', x })),
     ...S.sessions.filter((s) => !s.done_at && s.date <= wkEnd).map((s) => ({ d: s.date < t ? t : s.date, over: s.date < t, k: 's', s })),
   ].sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : (q.over - p.over) || ((p.s?.start_time || '') < (q.s?.start_time || '') ? -1 : 1)));
-  const days = [...new Set(items.map((i) => i.d))];
+  const col = (k, label) => {
+    const its = items.filter((i) => i.k === k), days = [...new Set(its.map((i) => i.d))];
+    return `<div class="wk-col wk-${k}"><div class="wk-h">${label}<span class="count">${its.length}</span></div>${days.length ? days.map((d) => `<div class="wk-day">${d === t ? 'Today' : fmt(d, { weekday: 'long' })}</div>` + its.filter((i) => i.d === d).map(weekItem).join('')).join('') : '<div class="none">Nothing this week.</div>'}</div>`;
+  };
   $('#ov-week').innerHTML = `<div class="panel-head"><h2>This week</h2><div class="spacer"></div><span class="muted small">${items.length} to do</span></div>
-    <div class="wk-list">${days.length ? days.map((d) => `<div class="wk-day">${d === t ? 'Today' : fmt(d, { weekday: 'long' })}</div>` + items.filter((i) => i.d === d).map(weekItem).join('')).join('') : '<div class="none" style="padding:0 16px 16px">Nothing booked this week.</div>'}</div>`;
+    <div class="wk-list wk-split">${col('a', 'Audits')}${col('s', 'Consulting')}</div>`;
 }
 function weekItem(i) {
   if (i.k === 's') {
