@@ -497,12 +497,15 @@ function renderCharts() {
 // Hover tooltip for any [data-tip]
 const tip = document.createElement('div'); tip.id = 'tip'; document.body.appendChild(tip);
 document.addEventListener('mousemove', (e) => {
-  const el = e.target.closest?.('[data-tip]');
+  const el = e.target.closest?.('[data-tip],[data-tipx]');
   if (!el) { tip.style.opacity = 0; return; }
-  tip.textContent = el.dataset.tip; tip.style.opacity = 1;
+  if (el.dataset.tipx !== undefined) { tip.innerHTML = el.dataset.tipx; tip.classList.add('rich'); } else { tip.textContent = el.dataset.tip; tip.classList.remove('rich'); }
+  tip.style.opacity = 1;
   const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
-  tip.style.transform = `translate(${x}px, ${e.clientY + 14}px)`;
+  const y = e.clientY + 14 + tip.offsetHeight > innerHeight - 8 ? e.clientY - tip.offsetHeight - 10 : e.clientY + 14;
+  tip.style.transform = `translate(${x}px, ${y}px)`;
 });
+['scroll', 'click'].forEach((ev) => document.addEventListener(ev, () => (tip.style.opacity = 0), true));
 
 /* ================= Calendar ================= */
 // mode: 'audit' (Audits tab), 'consult' (Consulting tab), 'both' (Overview: each day split in half)
@@ -546,19 +549,36 @@ function s2Days() {
 const s2Day = (d) => (S2DAYS.has(d) ? 's2' : '');
 const isLeave = (d) => S.leave_days.some((l) => l.date === d);
 
+// Hover card for a calendar item: the whole line, readable without opening it
+function evTip(e) {
+  const t = today();
+  if (e.k === 's') {
+    const s = e.s, c = client(s.client_id), ty = stype(s.type_id), est = estSession(s.type_id, s.client_id);
+    return `<b>${esc(s.title)}</b><span class="tp-sub"><i style="background:${c.colour}"></i>${esc(c.name)} · Consulting${ty ? ' · ' + esc(ty.name) : ''}</span>`
+      + `<span>${fmtLong(s.date)}${s.start_time ? ' · ' + hm(s.start_time) : ''}${isFull(s) ? ' · <em>full day block</em>' : ''}</span>`
+      + `<span>${s.done_at ? `Logged: ${fmtH(billable(s))} billable` : `Planned ${fmtH(s.planned_min)}${s.prep_min + s.follow_min ? ` + ${fmtH(s.prep_min + s.follow_min)} prep / write-up` : ''}${s.travel ? ` · travel ${fmtH(s.travel_min)} each way` : ''}`}</span>`
+      + (!s.done_at && est.min ? `<span class="tp-m">${esc(estLabel(est))}</span>` : '') + (!s.done_at && s.date < t ? '<span class="tp-r">Time not logged yet</span>' : '');
+  }
+  const { x, a } = e, c = co(a.company_id), est = estAction(x.name, a.company_id);
+  return `<b>${esc(x.name)}</b><span class="tp-sub"><i style="background:${c.colour}"></i>${esc(c.code)} · ${esc(a.audit_no)} · ${esc(a.audit_type)} · ${esc(roleName(a.role))}</span>`
+    + `<span>Due ${fmtLong(x.due_date)}${isS2(x) ? ` · Stage 2 ${s2Label(a)}` : ''}</span>`
+    + (x.done_at ? `<span class="tp-g">Done ${fmt(x.done_at.slice(0, 10))}${x.time_min != null ? ` · took ${fmtH(x.time_min)}` : ''}</span>` : `<span>${x.due_date < t ? `<span class="tp-r">${rel(x.due_date)}</span>` : rel(x.due_date)}${est.min ? ` · ${esc(estLabel(est))}` : ''}</span>`)
+    + (x.note ? `<span class="tp-m">${esc(x.note)}</span>` : '');
+}
+
 function evHTML(e) {
   if (e.k === 's') {
     const s = e.s, c = client(s.client_id), over = !s.done_at && s.date < today();
-    return `<button class="ev ses ${s.done_at ? 'done' : ''} ${over ? 'over' : ''}" style="--c:${c.colour}" data-a="opens" data-id="${s.id}" title="${esc(c.name)} · ${esc(s.title)}${s.start_time ? ' · ' + hm(s.start_time) : ''}"><span class="kb c">C</span>${s.start_time ? `<b>${hm(s.start_time)}</b> ` : ''}${esc(s.title)}<span class="ev-no"> · ${esc(c.name)}</span></button>`;
+    return `<button class="ev ses ${isFull(s) ? 'full' : ''} ${s.done_at ? 'done' : ''} ${over ? 'over' : ''}" style="--c:${c.colour}" data-a="opens" data-id="${s.id}" data-tipx="${esc(evTip(e))}"><span class="kb c">C</span>${s.start_time ? `<b>${hm(s.start_time)}</b> ` : ''}${esc(s.title)}<span class="ev-no"> · ${esc(c.name)}</span></button>`;
   }
   const { x, a } = e, c = co(a.company_id);
   const over = !x.done_at && x.due_date < today();
-  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''} ${isS2(x) ? 's2' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" title="${esc(c.code)} ${esc(a.audit_no)} · ${esc(x.name)}"><span class="kb">A</span><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
+  return `<button class="ev ${x.done_at ? 'done' : ''} ${over ? 'over' : ''} ${isS2(x) ? 's2' : ''}" style="--c:${c.colour}" data-a="open" data-id="${a.id}" data-tipx="${esc(evTip(e))}"><span class="kb">A</span><b>${esc(c.code)}</b><span class="ev-no"> ${esc(a.audit_no)}</span> · ${esc(x.name)}</button>`;
 }
 
 function dayCell(d, list, max, split) {
   if (!split) return list.slice(0, max).map(evHTML).join('') + (list.length > max ? `<button class="more" data-a="pick" data-d="${d}">+${list.length - max} more</button>` : '');
-  const half = (l, cls) => `<div class="half ${cls} ${cls === 'h-a' ? s2Day(d) : ''}">${l.slice(0, max).map(evHTML).join('')}${l.length > max ? `<button class="more" data-a="pick" data-d="${d}">+${l.length - max}</button>` : ''}</div>`;
+  const half = (l, cls) => `<div class="half ${cls} ${cls === 'h-a' ? s2Day(d) : l.some((e) => isFull(e.s)) ? 'full' : ''}">${l.slice(0, max).map(evHTML).join('')}${l.length > max ? `<button class="more" data-a="pick" data-d="${d}">+${l.length - max}</button>` : ''}</div>`;
   return `<div class="halves">${half(list.filter((e) => e.k === 'a'), 'h-a')}${half(list.filter((e) => e.k === 's'), 'h-c')}</div>`;
 }
 
@@ -575,7 +595,7 @@ function renderCalendar() {
     title = `${fmt(start)} – ${fmt(addDays(start, 6), { year: 'numeric' })}`;
     body = `<div class="week">${[...Array(7)].map((_, i) => {
       const d = addDays(start, i);
-      return `<div class="wday ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d)} ${isLeave(d) ? 'leave' : ''}"><button class="dh" data-a="pick" data-d="${d}">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b>${isLeave(d) ? '<span class="off">Off</span>' : ''}</button>${dayCell(d, ev[d] || [], 99, split)}</div>`;
+      return `<div class="wday ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d) || (mode === 'consult' && (ev[d] || []).some((e) => e.k === 's' && isFull(e.s)) ? 'full' : '')} ${isLeave(d) ? 'leave' : ''}"><button class="dh" data-a="pick" data-d="${d}">${fmt(d, { weekday: 'short', day: undefined, month: undefined })}<b>${toD(d).getUTCDate()}</b>${isLeave(d) ? '<span class="off">Off</span>' : ''}</button>${dayCell(d, ev[d] || [], 99, split)}</div>`;
     }).join('')}</div>`;
   } else if (range === '1M') {
     const ms = addMonths(monthStart(t), offset);
@@ -585,7 +605,7 @@ function renderCalendar() {
     let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="dow">${d}</div>`).join('');
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(gridStart, i), list = ev[d] || [];
-      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d)} ${isLeave(d) ? 'leave' : ''}"><button class="n" data-a="pick" data-d="${d}">${toD(d).getUTCDate()}</button>${isLeave(d) ? '<span class="off">Off</span>' : ''}${dayCell(d, list, split ? 1 : 2, split)}</div>`;
+      cells += `<div class="mday ${d.slice(0, 7) !== ms.slice(0, 7) ? 'out' : ''} ${d === t ? 'today' : ''} ${split ? 'split' : s2Day(d) || (mode === 'consult' && list.some((e) => e.k === 's' && isFull(e.s)) ? 'full' : '')} ${isLeave(d) ? 'leave' : ''}"><button class="n" data-a="pick" data-d="${d}">${toD(d).getUTCDate()}</button>${isLeave(d) ? '<span class="off">Off</span>' : ''}${dayCell(d, list, split ? 1 : 2, split)}</div>`;
     }
     body = `<div class="month" style="grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${cells}</div>`;
   } else {
@@ -595,7 +615,7 @@ function renderCalendar() {
     body = `<div class="months">${[...Array(n)].map((_, m) => miniMonth(addMonths(first, m), ev, split)).join('')}</div>`;
   }
 
-  const legend = split ? `<div class="cal-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-s2"></i>Stage 2</span><span><i class="lg-off"></i>Day off</span></div>` : '';
+  const legend = split ? `<div class="cal-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-s2"></i>Stage 2</span><span><i class="lg-full"></i>Full day block</span><span><i class="lg-off"></i>Day off</span></div>` : '';
   el.classList.toggle('both', split);
   el.innerHTML = `
     <div class="panel-head">
@@ -617,9 +637,9 @@ function miniMonth(ms, ev, split) {
   cells += '<span class="md blank"></span>'.repeat(lead);
   for (let i = 0; i < days; i++) {
     const d = addDays(ms, i), list = (ev[d] || []).filter((e) => !(e.k === 'a' ? e.x.done_at : e.s.done_at));
-    const hasA = list.some((e) => e.k === 'a'), hasC = list.some((e) => e.k === 's');
-    const shade = split ? `${hasA ? 'sa' : ''} ${hasC ? 'sc' : ''} ${hasA && S2DAYS.has(d) ? 'sa2' : ''}` : s2Day(d);
-    cells += `<button class="md ${list.length ? 'has' : ''} ${shade} ${isLeave(d) ? 'leave' : ''} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" data-a="pick" data-d="${d}">${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i class="${e.k === 's' ? 'sq' : ''}" style="--c:${e.k === 's' ? client(e.s.client_id).colour : colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
+    const hasA = list.some((e) => e.k === 'a'), hasC = list.some((e) => e.k === 's'), hasF = list.some((e) => e.k === 's' && isFull(e.s));
+    const shade = split ? `${hasA ? 'sa' : ''} ${hasC ? 'sc' : ''} ${hasF ? 'sf' : ''} ${hasA && S2DAYS.has(d) ? 'sa2' : ''}` : s2Day(d) || (hasF ? 'full' : '');
+    cells += `<button class="md ${list.length ? 'has' : ''} ${shade} ${isLeave(d) ? 'leave' : ''} ${d === t ? 'today' : ''} ${S.cal.pick === d ? 'pick' : ''}" data-a="pick" data-d="${d}" ${list.length || isLeave(d) ? `data-tipx="${esc(`<b>${fmtLong(d)}</b>${isLeave(d) ? '<span class="tp-m">Day off</span>' : ''}` + list.slice(0, 8).map((e) => `<span>${e.k === 's' ? `<span class="kb c">C</span>${e.s.start_time ? hm(e.s.start_time) + ' ' : ''}${esc(e.s.title)} · ${esc(client(e.s.client_id).name)}${isFull(e.s) ? ' (full day)' : ''}` : `<span class="kb">A</span>${esc(co(e.a.company_id).code)} ${esc(e.a.audit_no)} · ${esc(e.x.name)}`}</span>`).join('') + (list.length > 8 ? `<span class="tp-m">+ ${list.length - 8} more</span>` : ''))}"` : ''}>${i + 1}${list.length ? `<span class="dots">${list.slice(0, 4).map((e) => `<i class="${e.k === 's' ? 'sq' : ''}" style="--c:${e.k === 's' ? client(e.s.client_id).colour : colourOf(e.a.company_id)}"></i>`).join('')}</span>` : ''}</button>`;
   }
   return `<div class="mini"><h4>${fmt(ms, { day: undefined, month: 'long', year: 'numeric' })}</h4><div class="mini-grid">${cells}</div></div>`;
 }
@@ -1200,6 +1220,7 @@ const toHrs = (m) => (m == null ? '' : +(m / 60).toFixed(2));
 const median = (arr) => { const s = [...arr].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
 const client = (id) => S.clients.find((c) => c.id === id) || { name: '?', colour: '#777' };
 const stype = (id) => S.session_types.find((t) => t.id === id);
+const isFull = (s) => !!(s.full_day || stype(s.type_id)?.full_day); // on-site visits are always a full day
 
 // Estimate = median of the last 10 logged; Mark's starting guess until 3 are logged.
 function estimate(hist, guess) {
@@ -1246,7 +1267,7 @@ function workItems() {
     });
   });
   S.sessions.forEach((s) => {
-    if (stype(s.type_id)?.full_day) items.push({ d: s.date, min: 0, k: 's', full: true });
+    if (isFull(s)) items.push({ d: s.date, min: 0, k: 's', full: true });
     else items.push({ d: s.date, min: sessionMin(s), k: 's' });
   });
   return items;
@@ -1327,15 +1348,28 @@ function renderOverview() {
   const overS = S.sessions.filter((s) => !s.done_at && s.date < t);
   const wl = weekLoad(mondayOf(t), loadByDay());
   const todayN = openA.filter((x) => x.due_date === t).length + S.sessions.filter((s) => s.date === t && !s.done_at).length;
-  const unbilled = S.sessions.filter((s) => s.done_at && !s.invoiced_at);
-  const money = act.map((a) => info(a)).filter((i) => i.group === 'money').length;
+  const outS = S.sessions.filter((s) => !s.done_at).sort((a, b) => (a.date + (a.start_time || '')).localeCompare(b.date + (b.start_time || '')));
+  const li = (main, sub, cls = '') => `<div class="mp-row ${cls}"><span>${main}</span><b>${sub}</b></div>`;
+  const pop = (title, rows) => `<div class="mpop" role="tooltip"><div class="mp-title">${title}</div>${rows.length ? rows.slice(0, 12).join('') + (rows.length > 12 ? `<div class="mp-more">+ ${rows.length - 12} more</div>` : '') : '<div class="mp-more">Nothing here.</div>'}</div>`;
+  const auditRow = (x) => { const a = S.audits.find((r) => r.id === x.audit_id), c = co(a.company_id); return li(`<span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> ${esc(a.audit_no)} · ${esc(x.name)}`, rel(x.due_date)); };
+  const sesRow = (s, right) => li(`<span class="kb c">C</span>${esc(s.title)} · ${esc(client(s.client_id).name)}`, right ?? `${fmt(s.date, { weekday: 'short' })}${s.start_time ? ' ' + hm(s.start_time) : ''}`);
+  const wkRows = [...Array(7)].map((_, i) => { const d = addDays(mondayOf(t), i), r = loadByDay().get(d), cap = dayCap(d); const tot = r ? r.total : 0;
+    return li(`${fmt(d, { weekday: 'short', day: 'numeric', month: undefined })}${isLeave(d) ? ' · day off' : r?.full ? ' · full day' : ''}`, `${fmtH(tot)} / ${fmtH(cap)}`, cap && tot > cap ? 'red' : cap && tot >= cap * 0.8 ? 'amber' : ''); });
+  const coCounts = S.companies.map((c) => ({ c, list: act.filter((a) => a.company_id === c.id) }));
+  const coSplit = `<div class="co-split">${coCounts.map(({ c, list }) => `<div class="cs" style="--c:${c.colour}"><span class="cs-code">${esc(c.code)}</span><span class="cs-n">${list.length}</span></div>`).join('')}</div>`;
+  const card = (l, v, sub, cls, p, extra = '') => `<div class="metric ${cls} ${extra}" tabindex="0"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${sub}</div>${p}</div>`;
   $('#ov-metrics').innerHTML = [
-    ['Overdue', overA.length + overS.length, overA.length + overS.length ? `${overA.length} audit · ${overS.length} sessions to log` : 'All on track', overA.length + overS.length ? 'alert' : ''],
-    ['This week', `${Math.round(wl.total / 60)}<small>/${Math.round(wl.cap / 60)}h</small>`, `${wl.pct}% booked`, wl.pct > 100 ? 'alert' : wl.pct >= 80 ? 'warn' : ''],
-    ['Today', todayN, todayN ? 'tasks and sessions' : 'Clear', ''],
-    ['To invoice', fmtH(unbilled.reduce((n, s) => n + billable(s), 0)), `${unbilled.length} consulting sessions`, ''],
-    ['Audit money', money, 'awaiting invoice / payment', ''],
-  ].map(([l, v, s, cls]) => `<div class="metric ${cls}"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
+    card('Overdue', overA.length + overS.length, overA.length + overS.length ? `${overA.length} audit · ${overS.length} sessions to log` : 'All on track', overA.length + overS.length ? 'alert' : '',
+      pop('Overdue', [...overA.sort((a, b) => a.due_date.localeCompare(b.due_date)).map(auditRow), ...overS.map((s) => sesRow(s, 'log time'))])),
+    card('This week', `${Math.round(wl.total / 60)}<small>/${Math.round(wl.cap / 60)}h</small>`, `${wl.pct}% booked`, wl.pct > 100 ? 'alert' : wl.pct >= 80 ? 'warn' : '',
+      pop(`Week of ${fmt(mondayOf(t))} · audits ${fmtH(wl.a)} · consulting ${fmtH(wl.s)}`, wkRows)),
+    card('Today', todayN, todayN ? 'tasks and sessions' : 'Clear', '',
+      pop(fmtLong(t), [...openA.filter((x) => x.due_date === t).map(auditRow), ...S.sessions.filter((s) => s.date === t && !s.done_at).map((s) => sesRow(s))])),
+    card('Active audits', coSplit, `${act.length} in total`, '',
+      pop('Active audits by company', coCounts.flatMap(({ c, list }) => list.map((a) => { const i = info(a); return li(`<span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> ${esc(a.audit_no)} · ${i.next ? esc(i.next.name) : i.nextTick ? esc(i.nextTick.name) : 'complete'}`, i.next ? rel(i.next.due_date) : ''); }))), 'm-split'),
+    card('Outstanding sessions', outS.length, `${outS.filter((s) => s.date < t).length} to log · ${outS.filter((s) => s.date >= t).length} booked`, '',
+      pop('Outstanding consulting sessions', outS.map((s) => sesRow(s, s.date < t ? 'log time' : undefined)))),
+  ].join('');
 
   const items = [
     ...openA.filter((x) => x.due_date <= wkEnd).map((x) => ({ d: x.due_date < t ? t : x.due_date, over: x.due_date < t, k: 'a', x })),
@@ -1456,7 +1490,7 @@ function renderSessionDrawer(el) {
   const row = (l, v) => `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
   el.innerHTML = `
     <div class="dr-head">
-      <div><div class="sub">${esc(c.name)} · Consulting</div><h2>${esc(s.title)}</h2><div class="sub">${ty ? esc(ty.name) : 'Session'}${ty?.full_day ? ' · full day' : ''}</div></div>
+      <div><div class="sub">${esc(c.name)} · Consulting</div><h2>${esc(s.title)}</h2><div class="sub">${ty ? esc(ty.name) : 'Session'}${isFull(s) ? ' · full day block' : ''}</div></div>
       <button class="icon-btn" data-a="close" aria-label="Close">✕</button>
     </div>
     <div class="dr-body">
@@ -1523,7 +1557,7 @@ function openNewSession(existing) {
     type_id: s.type_id ?? S.session_types[0]?.id ?? null,
     title: s.title || '', date: s.date || today(), start_time: hm(s.start_time) || '09:00',
     planned: s.planned_min != null ? toHrs(s.planned_min) : '', prep: toHrs(s.prep_min ?? 0), follow: toHrs(s.follow_min ?? 0),
-    travel: !!s.travel, travel_h: toHrs(s.travel_min ?? 0), note: s.note || '', newClient: '', touchedLen: s.planned_min != null, touchedTitle: !!s.title,
+    travel: !!s.travel, travel_h: toHrs(s.travel_min ?? 0), full: existing ? isFull(s) : !!stype(s.type_id ?? S.session_types[0]?.id)?.full_day, note: s.note || '', newClient: '', touchedLen: s.planned_min != null, touchedTitle: !!s.title,
   };
   const opt = (k, v, label, extra = '') => `<button type="button" class="opt ${f[k] === v ? 'on' : ''}" data-opt="${k}" data-v="${v}" ${extra}>${label}</button>`;
   const draw = () => {
@@ -1543,6 +1577,7 @@ function openNewSession(existing) {
       <div class="field"><label>Length (hours)</label><input id="ns-len" type="number" step="0.25" min="0.25" required value="${f.planned}"><div class="muted small">${f.client_id && f.client_id !== '__new' && f.type_id ? esc(estLabel(e)) : ''}</div></div>
       <div class="field"><label>Prep (hours)</label><input id="ns-prep" type="number" step="0.25" min="0" value="${f.prep}"></div>
       <div class="field"><label>Follow-up / write-up (hours)</label><input id="ns-follow" type="number" step="0.25" min="0" value="${f.follow}"></div>
+      <div class="field"><label>Full day block out?</label><div class="opts">${stype(f.type_id)?.full_day ? '<button type="button" class="opt on" disabled>Yes, always for this type</button>' : opt('full', true, 'Yes') + opt('full', false, 'No')}</div></div>
       <div class="field"><label>Travel required?</label><div class="opts">${opt('travel', true, 'Yes')}${opt('travel', false, 'No')}</div></div>
       ${f.travel ? `<div class="field"><label>Travel each way (hours)</label><input id="ns-trv" type="number" step="0.25" min="0" value="${f.travel_h}"></div>` : ''}
       <div class="field full"><label>Notes</label><textarea id="ns-note" rows="2">${esc(f.note)}</textarea></div>
@@ -1560,9 +1595,9 @@ function openNewSession(existing) {
     const mins = () => (toMin(f.planned) || 0) + (toMin(f.prep) || 0) + (toMin(f.follow) || 0) + (f.travel ? (toMin(f.travel_h) || 0) * 2 : 0);
     const warn = () => {
       if (!f.date) return ($('#ns-warn').innerHTML = '');
-      const full = !!stype(f.type_id)?.full_day;
+      const full = f.full || !!stype(f.type_id)?.full_day;
       const extra = [{ d: f.date, min: full ? 0 : mins(), k: 's', full }];
-      const minus = existing ? [{ d: existing.date, min: -(stype(existing.type_id)?.full_day ? 0 : sessionMin(existing)), k: 's' }] : [];
+      const minus = existing ? [{ d: existing.date, min: -(isFull(existing) ? 0 : sessionMin(existing)), k: 's' }] : [];
       $('#ns-warn').innerHTML = `<div style="font-weight:700;margin-bottom:4px">${full ? 'Full day' : fmtH(mins()) + ' total incl. prep, write-up and travel'}</div>` + loadWarning([...extra, ...minus]);
     };
     ['#ns-title', '#ns-date', '#ns-time', '#ns-len', '#ns-prep', '#ns-follow', '#ns-note', '#ns-trv', '#ns-newc'].forEach((q) => $(q)?.addEventListener('input', sync));
@@ -1570,7 +1605,9 @@ function openNewSession(existing) {
     $('#ns-len').addEventListener('input', () => (f.touchedLen = true));
     $('#nsf').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-opt]'); if (!b) return;
-      sync(); const k = b.dataset.opt; f[k] = k === 'travel' ? b.dataset.v === 'true' : b.dataset.v; draw();
+      sync(); const k = b.dataset.opt; f[k] = k === 'travel' || k === 'full' ? b.dataset.v === 'true' : b.dataset.v;
+      if (k === 'type_id') f.full = !!stype(f.type_id)?.full_day || (f.full && !stype(f.type_id)?.full_day && existing ? f.full : false);
+      draw();
       if (k === 'client_id' && f.client_id === '__new') $('#ns-newc')?.focus();
     });
     $('#nsf').onsubmit = async (ev) => {
@@ -1587,7 +1624,7 @@ function openNewSession(existing) {
           S.clients.push(c); f.client_id = c.id;
         }
         const row = { client_id: f.client_id, type_id: f.type_id || null, title: f.title.trim() || 'Session', date: f.date, start_time: f.start_time || null,
-          planned_min: toMin(f.planned), prep_min: toMin(f.prep) || 0, follow_min: toMin(f.follow) || 0, travel: f.travel, travel_min: f.travel ? toMin(f.travel_h) || 0 : 0, note: f.note.trim() || null };
+          planned_min: toMin(f.planned), prep_min: toMin(f.prep) || 0, follow_min: toMin(f.follow) || 0, travel: f.travel, travel_min: f.travel ? toMin(f.travel_h) || 0 : 0, full_day: f.full || !!stype(f.type_id)?.full_day, note: f.note.trim() || null };
         if (existing) Object.assign(existing, await db.update('sessions', existing.id, row));
         else { const [n] = await db.insert('sessions', row); S.sessions.push(n); S.sel = n.id; S.selType = 'session'; }
         closeModal();

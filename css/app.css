@@ -565,3 +565,47 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
 .wk-col .todo .txt > span { white-space: normal; overflow: visible; line-height: 1.6; }
 .wk-col .none { padding: 8px 2px; font-size: 12px; }
 @media (max-width: 720px) { .wk-split { padding: 0 8px 10px; } .wk-col { padding: 4px 5px 8px; } .wk-col .todo { gap: 6px; } .wk-col .todo .txt b { font-size: 13px; } }
+
+/* Full-day consulting block: orange */
+:root { --full: #FDBA74; --full-line: #EA7A1A; }
+.lg-full { background: var(--full); }
+.ev.ses.full { background: var(--full); border-left-color: var(--full-line); font-weight: 600; }
+.half.h-c.full { background: var(--full); }
+.mday.full, .wday.full, .md.full { background: var(--full) !important; }
+.md.sf { background: linear-gradient(180deg, transparent 50%, var(--full) 50%); }
+.md.sa.sf { background: linear-gradient(180deg, var(--tint-a) calc(50% - .5px), var(--split-line) calc(50% - .5px) calc(50% + .5px), var(--full) calc(50% + .5px)); }
+.md.sa2.sf { background: linear-gradient(180deg, var(--s2) calc(50% - .5px), var(--split-line) calc(50% - .5px) calc(50% + .5px), var(--full) calc(50% + .5px)); }
+.opt:disabled { opacity: 1; cursor: default; }
+
+/* Overview metrics: hover / tap for detail */
+#ov-metrics { position: relative; z-index: 15; }
+#ov-metrics .metric { overflow: visible; cursor: default; outline: none; }
+#ov-metrics .metric:hover, #ov-metrics .metric:focus { box-shadow: 0 0 0 2px var(--green-3), var(--shadow); }
+.mpop { display: none; position: absolute; top: calc(100% + 6px); left: 0; width: max(100%, 320px); max-height: 360px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(25,60,42,.25); padding: 10px 12px; z-index: 60; text-transform: none; letter-spacing: 0; }
+#ov-metrics .metric:last-child .mpop { left: auto; right: 0; }
+#ov-metrics .metric:hover .mpop, #ov-metrics .metric:focus .mpop, #ov-metrics .metric:focus-within .mpop { display: block; }
+.mp-title { font: 600 13px var(--head); letter-spacing: .1em; text-transform: uppercase; color: var(--green); margin-bottom: 6px; }
+.mp-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+.mp-row:last-child { border-bottom: 0; }
+.mp-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.mp-row b { white-space: nowrap; font-weight: 600; color: var(--muted); }
+.mp-row.red b { color: var(--red); } .mp-row.amber b { color: var(--amber); }
+.mp-more { font-size: 12px; color: var(--muted); padding-top: 4px; }
+.co-split { display: flex; gap: 6px; margin-top: 4px; }
+.cs { flex: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 4px; background: color-mix(in srgb, var(--c) 14%, #fff); border-left: 4px solid var(--c); border-radius: 6px; padding: 0 8px; }
+.cs-code { font: 700 14px var(--body); color: var(--c); }
+.cs-n { font: 700 1em var(--head); color: var(--c); }
+.m-split .val { font-size: 34px; }
+@media (max-width: 720px) { .mpop { width: calc(100vw - 24px); position: fixed; left: 12px !important; right: auto !important; top: auto; bottom: 12px; max-height: 50vh; } .m-split .val { font-size: 26px; } }
+
+/* Rich hover card for calendar items */
+#tip.rich { background: var(--card); color: var(--ink); border: 1px solid var(--line); box-shadow: 0 10px 28px rgba(25,60,42,.22); padding: 9px 11px; max-width: 300px; font-size: 12.5px; line-height: 1.45; }
+#tip.rich b { display: block; font-size: 13.5px; margin-bottom: 2px; }
+#tip.rich > span { display: block; }
+#tip.rich .tp-sub { color: var(--muted); }
+#tip.rich .tp-sub i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+#tip.rich .tp-m { color: var(--muted); font-style: italic; }
+#tip.rich .tp-r { color: var(--red); font-weight: 600; }
+#tip.rich .tp-g { color: var(--ok); }
+#tip.rich em { color: var(--full-line); font-style: normal; font-weight: 600; }
+@media (hover: none) { #tip { display: none; } }

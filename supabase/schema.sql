@@ -140,3 +140,4 @@ do $$ declare t text; begin
     execute format('drop policy if exists owner_all on public.%I', t);
     execute format($p$create policy owner_all on public.%I for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)$p$, t);
   end loop; end $$;
+alter table public.sessions add column if not exists full_day boolean not null default false;
