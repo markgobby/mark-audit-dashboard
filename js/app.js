@@ -1174,6 +1174,7 @@ document.addEventListener('click', async (e) => {
       case 'fbreopen': { const x = S.feedback.find((y) => y.id === id); Object.assign(x, await db.update('feedback', x.id, { status: 'outstanding', resolved_at: null, updated_at: new Date().toISOString() })); refresh(); toast('Back to Outstanding'); break; }
       case 'fbdel': { const x = S.feedback.find((y) => y.id === id); confirmModal('Delete feedback', `<p>Delete this feedback? This can't be undone.</p>`, 'Delete', async () => { await db.remove('feedback', x.id); S.feedback = S.feedback.filter((y) => y.id !== x.id); refresh(); toast('Feedback deleted'); }); break; }
       case 'sreopen': { const s = S.sessions.find((x) => x.id === id); Object.assign(s, await db.update('sessions', s.id, { paid_at: null })); refresh(); toast(`${s.title} back in Consulting (awaiting payment)`); break; }
+      case 'workx': openWorkX(); break;
       case 'opens': S.sel = id; S.selType = 'session'; renderDrawer(); if (S.view === 'consult') renderConsult(); break;
       case 'logsession': openLogModal(S.sessions.find((x) => x.id === id)); break;
       case 'sdone': { const s = S.sessions.find((x) => x.id === id); el.disabled = true; await logSession(s); break; }
@@ -1371,17 +1372,19 @@ function workItems() {
     const stageDays = new Set();
     if (acts.some((x) => x.anchor === 'S1' && Number(x.offset_days) === 0)) stageDays.add(a.stage1);
     if (acts.some((x) => isS2(x))) for (let d = a.stage2, n = 0; d <= (a.stage2_end || a.stage2) && n < 60; d = addDays(d, 1), n++) stageDays.add(d);
-    stageDays.forEach((d) => items.push({ d, min: 0, k: 'a', full: true }));
+    const al = `${co(a.company_id).code} ${a.audit_no}`;
+    stageDays.forEach((d) => items.push({ d, min: 0, k: 'a', full: true, label: `${d === a.stage1 ? 'Stage 1' : 'Stage 2'} audit`, sub: al, ref: a.id, src: 'full day' }));
     acts.forEach((x) => {
       if (x.kind !== 'dated' || (x.anchor && Number(x.offset_days) === 0)) return; // stage days already counted
-      if (x.done_at) { if (x.time_min) items.push({ d: x.done_at.slice(0, 10), min: x.time_min, k: 'a' }); return; }
+      if (x.done_at) { if (x.time_min) items.push({ d: x.done_at.slice(0, 10), min: x.time_min, k: 'a', label: x.name, sub: al, ref: a.id, src: 'logged' }); return; }
       const e = estAction(x.name, a.company_id);
-      if (e.min) items.push({ d: x.due_date < t ? t : x.due_date, min: e.min, k: 'a' }); // overdue work still has to be done, so it lands today
+      if (e.min) items.push({ d: x.due_date < t ? t : x.due_date, min: e.min, k: 'a', label: x.name, sub: al, ref: a.id, src: e.src === 'history' ? 'estimate' : 'starting guess', over: x.due_date < t }); // overdue work still has to be done, so it lands today
     });
   });
   S.sessions.forEach((s) => {
-    if (isFull(s)) items.push({ d: s.date, min: 0, k: 's', full: true });
-    else items.push({ d: s.date, min: sessionMin(s), k: 's' });
+    const base = { d: s.date, k: 's', label: s.title, sub: client(s.client_id).name, ref: s.id, sref: true };
+    if (isFull(s)) items.push({ ...base, min: 0, full: true, src: 'full day' });
+    else items.push({ ...base, min: sessionMin(s), src: s.done_at && s.actual_min != null ? 'logged' : 'planned', over: !s.done_at && s.date < t });
   });
   return items;
 }
@@ -1435,12 +1438,121 @@ function loadChartHTML() {
       <text x="${x + bwi / 2}" y="${H - 6}" text-anchor="middle" class="ax">${fmt(w.mon)}</text></g>`;
   });
   const now = wk[0];
-  return `<div class="panel chart load-chart">
+  return `<div class="panel chart load-chart" data-a="workx" role="button" tabindex="0" title="Open the workload explorer">
     <div class="ch-head"><h3>Workload vs capacity · 8 weeks</h3><div class="ch-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-cap"></i>Capacity</span></div></div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly hours booked against capacity for the next 8 weeks">${g}</svg>
-    <div class="g-sub">This week: <b class="${loadClass(now.pct)}-t">${fmtH(now.total)} of ${fmtH(now.cap)}</b> · hours in hours. Hover a bar for the split.</div>
+    <div class="g-sub">This week: <b class="${loadClass(now.pct)}-t">${fmtH(now.total)} of ${fmtH(now.cap)}</b> · Tap the chart to explore and try what-ifs.</div>
   </div>`;
 }
+
+/* ---------- Workload explorer (popup from the Overview chart) ---------- */
+const WX = { unit: 'week', span: 8, off: 0, a: true, s: true, over: true, cap: null, ifs: [], sel: null };
+function openWorkX() {
+  WX.cap = [...dayHours()].map(Number); WX.sel = null; WX.off = 0;
+  drawWorkX();
+}
+function wxData() {
+  const t = today(), cap = (d) => (isLeave(d) ? 0 : (WX.cap[(toD(d).getUTCDay() + 6) % 7] || 0) * 60);
+  const fullMin = (d) => (WX.cap[(toD(d).getUTCDay() + 6) % 7] || 10) * 60;
+  const items = [...workItems(), ...WX.ifs.map((w, i) => ({ d: w.d, min: w.full ? 0 : w.min, full: w.full, k: w.k, label: w.label || 'What-if', sub: 'not saved', src: 'what-if', wi: i }))]
+    .filter((i) => (i.k === 'a' ? WX.a : WX.s) && (WX.over || !i.over));
+  const byDay = new Map();
+  items.forEach((i) => { const r = byDay.get(i.d) || { a: 0, s: 0, fullK: null, items: [] }; r.items.push(i); if (i.full) r.fullK ||= i.k; else r[i.k] += i.min; byDay.set(i.d, r); });
+  byDay.forEach((r, d) => { if (r.fullK) r[r.fullK] += fullMin(d); r.items.forEach((i) => { if (i.full) i.min = i.k === r.fullK && i === r.items.find((x) => x.full) ? fullMin(d) : 0; }); });
+  const n = WX.unit === 'week' ? WX.span : WX.span * 7;
+  const start = WX.unit === 'week' ? addDays(mondayOf(t), WX.off * 7 * WX.span) : addDays(t, WX.off * n);
+  const buckets = [...Array(n)].map((_, i) => {
+    const from = WX.unit === 'week' ? addDays(start, i * 7) : addDays(start, i), len = WX.unit === 'week' ? 7 : 1;
+    let a = 0, s = 0, c = 0, its = [];
+    for (let j = 0; j < len; j++) { const d = addDays(from, j), r = byDay.get(d); c += cap(d); if (r) { a += r.a; s += r.s; its = its.concat(r.items); } }
+    const total = a + s, wi = its.filter((x) => x.src === 'what-if').reduce((n, x) => n + x.min, 0); return { from, len, a, s, total, wi, cap: c, pct: c ? Math.round((total / c) * 100) : total ? 999 : 0, items: its };
+  });
+  return buckets;
+}
+function wxChart(b) {
+  const W = 760, H = 240, pl = 34, pb = 26, top = 14, bw = (W - pl) / b.length;
+  const maxH = Math.max(10, ...b.map((w) => Math.max(w.total, w.cap) / 60)) * 1.12;
+  const y = (h) => top + (H - pb - top) * (1 - h / maxH);
+  const step = maxH > 60 ? 20 : maxH > 30 ? 10 : 5;
+  let g = ''; for (let h = 0; h <= maxH; h += step) g += `<line class="grid" x1="${pl}" x2="${W}" y1="${y(h)}" y2="${y(h)}"/><text class="ax" x="${pl - 4}" y="${y(h) + 3}" text-anchor="end">${h}</text>`;
+  const every = Math.ceil(b.length / 12);
+  b.forEach((w, i) => {
+    const x = pl + i * bw + bw * 0.15, bwi = bw * 0.7, ha = w.a / 60, hs = w.s / 60, cls = loadClass(w.pct);
+    const lbl = WX.unit === 'week' ? fmt(w.from) : fmt(w.from, { weekday: 'short' }).slice(0, 2) + ' ' + toD(w.from).getUTCDate();
+    g += `<g class="wx-bar ${WX.sel === i ? 'on' : ''}" data-wx="${i}"><rect x="${pl + i * bw}" y="${top}" width="${bw}" height="${H - pb - top}" class="hit"/>
+      <rect x="${x}" y="${y(ha)}" width="${bwi}" height="${y(0) - y(ha)}" class="lb-a"/><rect x="${x}" y="${y(ha + hs)}" width="${bwi}" height="${y(ha) - y(ha + hs)}" class="lb-s"/>
+      ${w.wi ? `<rect x="${x}" y="${y(ha + hs)}" width="${bwi}" height="${y(ha + hs - w.wi / 60) - y(ha + hs)}" class="lb-if"/>` : ''}
+      ${w.cap ? `<line x1="${x - 3}" x2="${x + bwi + 3}" y1="${y(w.cap / 60)}" y2="${y(w.cap / 60)}" class="cap-line"/>` : ''}
+      ${b.length <= 16 && w.total ? `<text x="${x + bwi / 2}" y="${y(Math.max(ha + hs, w.cap / 60)) - 4}" text-anchor="middle" class="pct ${cls}">${w.pct > 998 ? '!' : w.pct + '%'}</text>` : ''}
+      ${i % every === 0 ? `<text x="${x + bwi / 2}" y="${H - 8}" text-anchor="middle" class="ax">${lbl}</text>` : ''}</g>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="wx-svg" role="img" aria-label="Workload against capacity">${g}</svg>`;
+}
+function drawWorkX() {
+  const keep = $('#wx')?.scrollTop || 0, wasOpen = !!$('#wx');
+  const b = wxData(), tot = b.reduce((n, w) => n + w.total, 0), cap = b.reduce((n, w) => n + w.cap, 0);
+  const red = b.filter((w) => w.pct > 100).length, amber = b.filter((w) => w.pct >= 80 && w.pct <= 100).length;
+  const busiest = b.reduce((m, w) => (w.total && (!m || w.total - w.cap > m.total - m.cap) ? w : m), null);
+  const unitN = WX.unit === 'week' ? 'week' : 'day';
+  const seg = (k, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(WX[k]) === String(v) ? 'on' : ''}" data-wxs="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const tog = (k, l) => `<button class="opt ${WX[k] ? 'on' : ''}" data-wxt="${k}">${l}</button>`;
+  const sel = WX.sel != null ? b[WX.sel] : null;
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], saved = dayHours().map(Number), changed = WX.cap.some((h, i) => h !== saved[i]);
+  const range = b.length ? `${fmt(b[0].from, { year: 'numeric' })} to ${fmt(addDays(b[b.length - 1].from, b[b.length - 1].len - 1), { year: 'numeric' })}` : '';
+  const itemRow = (i) => `<div class="wx-it k-${i.k}"><span class="kb ${i.k === 's' ? 'c' : ''}">${i.k === 'a' ? 'A' : 'C'}</span><div class="wx-it-t"><b>${esc(i.label)}</b><span class="muted small">${fmt(i.d, { weekday: 'short' })} · ${esc(i.sub || '')} · ${esc(i.src || '')}${i.over ? ' · <span class="red-t">overdue, moved to today</span>' : ''}</span></div><span class="wx-h">${fmtH(i.min)}</span>${i.wi != null ? `<button class="link-btn" data-wxdel="${i.wi}">Remove</button>` : i.ref ? `<button class="link-btn" data-a="${i.sref ? 'opens' : 'open'}" data-id="${i.ref}" data-wxopen="1">Open</button>` : ''}</div>`;
+  modal(`<div class="modal-head"><h2>Workload explorer</h2><button class="icon-btn" data-a="closemodal" aria-label="Close">✕</button></div>
+  <div class="modal-body wx" id="wx">
+    <div class="wx-ctrl">
+      ${seg('unit', [['week', 'Weeks'], ['day', 'Days']])}
+      ${seg('span', WX.unit === 'week' ? [[4, '4'], [8, '8'], [12, '12'], [26, '26']] : [[1, '1 wk'], [2, '2 wks'], [4, '4 wks']])}
+      <div class="wx-nav"><button class="btn" data-wxn="-1" aria-label="Earlier">‹</button><button class="btn" data-wxn="0">Now</button><button class="btn" data-wxn="1" aria-label="Later">›</button></div>
+      <div class="opts wx-tog">${tog('a', 'Audits')}${tog('s', 'Consulting')}${tog('over', 'Overdue lands today')}</div>
+    </div>
+    <div class="muted small" style="margin:6px 0 2px">${range}</div>
+    <div class="wx-sum">
+      <div><span>Booked</span><b>${fmtH(tot)}</b></div><div><span>Capacity</span><b>${fmtH(cap)}</b></div>
+      <div><span>${tot > cap ? 'Over by' : 'Free'}</span><b class="${tot > cap ? 'red-t' : 'green-t'}">${fmtH(Math.abs(cap - tot))}</b></div>
+      <div><span>Over / busy ${unitN}s</span><b><span class="red-t">${red}</span> / <span class="amber-t">${amber}</span></b></div>
+      <div><span>Busiest ${unitN}</span><b>${busiest ? `${fmt(busiest.from)} · ${busiest.cap ? busiest.pct + '%' : 'day off'}` : '–'}</b></div>
+    </div>
+    <div class="wx-chart">${wxChart(b)}<div class="ch-legend"><span><i class="lg-a"></i>Audits</span><span><i class="lg-c"></i>Consulting</span><span><i class="lg-if"></i>What-if</span><span><i class="lg-cap"></i>Capacity</span><span class="muted">Tap a bar for what's in it</span></div></div>
+    ${sel ? `<div class="wx-detail"><div class="wx-dh"><b>${WX.unit === 'week' ? 'Week of ' + fmtLong(sel.from) : fmtLong(sel.from)}</b><span class="${loadClass(sel.pct)}-t">${fmtH(sel.total)} of ${fmtH(sel.cap)}${sel.cap ? ` (${sel.pct}%)` : ''}</span></div>
+      ${sel.items.length ? [...sel.items].sort((p, q) => p.d.localeCompare(q.d) || q.min - p.min).map(itemRow).join('') : '<div class="none">Nothing booked.</div>'}</div>` : ''}
+    <div class="wx-grid">
+      <div class="wx-box"><h3>Capacity (what-if)</h3><div class="cap-grid wx-cap">${days.map((d, i) => `<div class="field"><label>${d}</label><input type="number" min="0" max="24" step="0.5" data-wxcap="${i}" value="${WX.cap[i]}"></div>`).join('')}</div>
+        <div class="wx-foot"><span class="muted small">${WX.cap.reduce((n, h) => n + h, 0)}h a week${changed ? ' (not saved)' : ''}</span>${changed ? '<button class="btn" data-wxcapreset="1">Reset</button><button class="btn btn-green" data-wxcapsave="1">Save as my capacity</button>' : ''}</div></div>
+      <div class="wx-box"><h3>Try adding work</h3><p class="muted small" style="margin:0 0 6px">See the effect before saying yes to a job. Nothing is saved.</p>
+        <div class="wx-add"><input type="date" id="wx-d" value="${sel ? sel.from : today()}"><input type="number" id="wx-h" min="0.25" step="0.25" placeholder="Hours"><select id="wx-k"><option value="a">Audit</option><option value="s">Consulting</option></select>
+          <label class="wx-chk"><input type="checkbox" id="wx-f"> Full day</label><input type="number" id="wx-n" min="1" max="10" value="1" title="Number of days in a row" aria-label="Days in a row"><span class="muted small">day(s)</span><button class="btn btn-green" data-wxadd="1">Add</button></div>
+        ${WX.ifs.length ? `<div class="wx-ifs">${WX.ifs.map((w, i) => `<span class="chip">${fmt(w.d)} · ${w.full ? 'full day' : fmtH(w.min)} ${w.k === 'a' ? 'audit' : 'consulting'} <button class="link-btn" data-wxdel="${i}" aria-label="Remove">✕</button></span>`).join('')}<button class="link-btn" data-wxclear="1">Clear all</button></div>` : ''}</div>
+    </div>
+  </div>`);
+  $('#modal-root .modal').classList.add('modal-wide');
+  $('#wx').scrollTop = keep;
+  setTimeout(() => document.activeElement?.blur(), 40);
+}
+document.addEventListener('click', async (e) => {
+  const wx = e.target.closest('#wx'); if (!wx) return;
+  const t = e.target, q = (sel) => t.closest(sel);
+  let b;
+  if ((b = q('[data-wxs]'))) { WX[b.dataset.wxs] = b.dataset.wxs === 'span' ? Number(b.dataset.v) : b.dataset.v; if (b.dataset.wxs === 'unit') { WX.span = WX.unit === 'week' ? 8 : 2; WX.off = 0; } WX.sel = null; }
+  else if ((b = q('[data-wxt]'))) WX[b.dataset.wxt] = !WX[b.dataset.wxt];
+  else if ((b = q('[data-wxn]'))) { const n = Number(b.dataset.wxn); WX.off = n ? WX.off + n : 0; WX.sel = null; }
+  else if ((b = q('[data-wx]'))) { const i = Number(b.dataset.wx); WX.sel = WX.sel === i ? null : i; }
+  else if (q('[data-wxcapreset]')) WX.cap = [...dayHours()].map(Number);
+  else if (q('[data-wxcapsave]')) { S.prefs = await db.update('prefs', S.prefs.id, { day_hours: WX.cap }); toast('Capacity saved'); refresh(); }
+  else if ((b = q('[data-wxdel]'))) WX.ifs.splice(Number(b.dataset.wxdel), 1);
+  else if (q('[data-wxclear]')) WX.ifs = [];
+  else if (q('[data-wxadd]')) {
+    const d = $('#wx-d').value, h = Number($('#wx-h').value), full = $('#wx-f').checked, n = Math.max(1, Math.min(10, Number($('#wx-n').value) || 1)), k = $('#wx-k').value;
+    if (!d || (!full && !h)) return toast('Pick a date and hours (or full day)', true);
+    for (let i = 0; i < n; i++) WX.ifs.push({ d: addDays(d, i), min: toMin(h) || 0, full, k, label: `What-if ${k === 'a' ? 'audit' : 'consulting'}` });
+  }
+  else if (q('[data-wxopen]')) { closeModal(); return; }
+  else return;
+  drawWorkX();
+});
+document.addEventListener('change', (e) => { const i = e.target.dataset?.wxcap; if (i == null) return; const v = Number(e.target.value) || 0; if (WX.cap[Number(i)] === v) return; WX.cap[Number(i)] = v; setTimeout(drawWorkX, 0); });
 
 /* ================= Overview ================= */
 function overviewHTML() {
