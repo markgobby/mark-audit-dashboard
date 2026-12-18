@@ -609,3 +609,9 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
 #tip.rich .tp-g { color: var(--ok); }
 #tip.rich em { color: var(--full-line); font-style: normal; font-weight: 600; }
 @media (hover: none) { #tip { display: none; } }
+
+/* Archive */
+.arch-search { margin: 0; flex: 1; min-width: 180px; max-width: 340px; }
+.seg-n { font-size: 10px; opacity: .7; margin-left: 3px; }
+.arch-btns { text-align: right; white-space: nowrap; }
+@media (max-width: 720px) { .arch-search { max-width: none; width: 100%; } .arch-table th, .arch-table td { padding: 8px 6px; } }

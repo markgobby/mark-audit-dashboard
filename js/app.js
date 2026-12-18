@@ -733,16 +733,28 @@ function stepHTML(x, current) {
 
 /* ================= Archive ================= */
 function archiveHTML() {
-  const q = S.archQ.trim().toLowerCase();
-  const rows = S.audits.filter((a) => a.archived_at && (!q || a.audit_no.toLowerCase().includes(q))).sort((a, b) => b.archived_at.localeCompare(a.archived_at));
+  const q = S.archQ.trim().toLowerCase(), tab = S.archTab || 'audits';
+  const has = (...v) => !q || v.some((x) => String(x ?? '').toLowerCase().includes(q));
+  const audits = S.audits.filter((a) => a.archived_at && has(a.audit_no, co(a.company_id).name, co(a.company_id).code, a.audit_type, roleName(a.role), a.notes)).sort((a, b) => b.archived_at.localeCompare(a.archived_at));
+  const sess = S.sessions.filter((s) => s.paid_at && has(s.title, client(s.client_id).name, stype(s.type_id)?.name, s.note)).sort((a, b) => b.date.localeCompare(a.date));
+  const nA = S.audits.filter((a) => a.archived_at).length, nS = S.sessions.filter((s) => s.paid_at).length;
+  const auditTable = audits.length ? `<div style="overflow-x:auto"><table class="arch-table"><thead><tr><th>Audit</th><th>Type</th><th class="hide-sm">Role</th><th class="hide-sm">Stage 1</th><th class="hide-sm">Stage 2</th><th class="hide-sm">Time logged</th><th>Archived</th><th></th></tr></thead><tbody>
+      ${audits.map((a) => { const c = co(a.company_id), mins = actionsOf(a.id).reduce((n, x) => n + (x.time_min || 0), 0); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${esc(roleName(a.role))}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${s2Label(a, { year: 'numeric' })}</td><td class="hide-sm">${mins ? fmtH(mins) : '–'}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td class="arch-btns"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
+    </tbody></table></div>` : `<div class="empty"><h3>${q ? 'No matches' : 'No archived audits yet'}</h3><p>${q ? 'Try an audit number, company, type or role.' : 'Audits move here once every action is ticked off.'}</p></div>`;
+  const sessTable = sess.length ? `<div style="overflow-x:auto"><table class="arch-table"><thead><tr><th>Date</th><th>Session</th><th>Client</th><th class="hide-sm">Type</th><th>Billable</th><th class="hide-sm">Travel</th><th class="hide-sm">Paid</th><th></th></tr></thead><tbody>
+      ${sess.map((s) => { const c = client(s.client_id); return `<tr><td>${fmt(s.date, { year: 'numeric' })}</td><td><b>${esc(s.title)}</b>${isFull(s) ? ' <span class="muted small">full day</span>' : ''}</td><td><span class="co-badge" style="--c:${c.colour}">${esc(c.name)}</span></td><td class="hide-sm">${esc(stype(s.type_id)?.name || '–')}</td><td>${fmtH(billable(s))}</td><td class="hide-sm">${s.actual_travel_min ? fmtH(s.actual_travel_min) : '–'}</td><td class="hide-sm">${fmt(s.paid_at.slice(0, 10), { year: 'numeric' })}</td><td class="arch-btns"><button class="btn" data-a="opens" data-id="${s.id}">View</button> <button class="btn" data-a="sreopen" data-id="${s.id}">Reopen</button></td></tr>`; }).join('')}
+    </tbody></table></div>` : `<div class="empty"><h3>${q ? 'No matches' : 'No archived sessions yet'}</h3><p>${q ? 'Try a session name, client or type.' : 'Consulting sessions move here once they are logged, invoiced and paid.'}</p></div>`;
+  const total = sess.reduce((n, s) => n + billable(s), 0);
   return `
   <div class="page">
-    <h1>Archive</h1><p class="muted">Audits move here automatically once every action is ticked off.</p>
+    <h1>Archive</h1><p class="muted">Finished work. Audits land here when every action is ticked off; consulting sessions once they are paid.</p>
     <div class="panel">
-      <div class="panel-head"><input class="search" style="margin:0;flex:1;max-width:320px" id="archsearch" type="search" placeholder="Search audit number…" value="${esc(S.archQ)}"><div class="spacer"></div><span class="muted small">${rows.length} archived</span></div>
-      ${rows.length ? `<div style="overflow-x:auto"><table class="arch-table"><thead><tr><th>Audit</th><th>Type</th><th class="hide-sm">Role</th><th class="hide-sm">Stage 1</th><th class="hide-sm">Stage 2</th><th>Archived</th><th></th></tr></thead><tbody>
-        ${rows.map((a) => { const c = co(a.company_id); return `<tr><td><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> <b>${esc(a.audit_no)}</b></td><td>${esc(a.audit_type)}</td><td class="hide-sm">${esc(roleName(a.role))}</td><td class="hide-sm">${fmt(a.stage1, { year: 'numeric' })}</td><td class="hide-sm">${s2Label(a, { year: 'numeric' })}</td><td>${fmt(a.archived_at.slice(0, 10), { year: 'numeric' })}</td><td style="text-align:right;white-space:nowrap"><button class="btn" data-a="open" data-id="${a.id}">View</button> <button class="btn" data-a="restore" data-id="${a.id}">Restore</button></td></tr>`; }).join('')}
-      </tbody></table></div>` : `<div class="empty"><h3>Nothing archived yet</h3><p>Finished audits will land here.</p></div>`}
+      <div class="panel-head">
+        <div class="seg"><button class="${tab === 'audits' ? 'on' : ''}" data-a="archtab" data-v="audits">Audits <span class="seg-n">${nA}</span></button><button class="${tab === 'consult' ? 'on' : ''}" data-a="archtab" data-v="consult">Consulting <span class="seg-n">${nS}</span></button></div>
+        <input class="search arch-search" id="archsearch" type="search" placeholder="${tab === 'audits' ? 'Search audit number, company, type…' : 'Search session, client, type…'}" value="${esc(S.archQ)}">
+        <div class="spacer"></div><span class="muted small">${tab === 'audits' ? `${audits.length} audit${audits.length === 1 ? '' : 's'}` : `${sess.length} session${sess.length === 1 ? '' : 's'} · ${fmtH(total)} billed`}</span>
+      </div>
+      ${tab === 'audits' ? auditTable : sessTable}
     </div>
   </div>`;
 }
@@ -1077,6 +1089,8 @@ document.addEventListener('click', async (e) => {
       case 'newaudit': closeModal(); openNewAudit(); break;
       case 'newsession': closeModal(); openNewSession(); break;
       case 'cfilter': S.cfilter = v; renderView(); break;
+      case 'archtab': S.archTab = v; S.archQ = ''; renderView(); break;
+      case 'sreopen': { const s = S.sessions.find((x) => x.id === id); Object.assign(s, await db.update('sessions', s.id, { paid_at: null })); refresh(); toast(`${s.title} back in Consulting (awaiting payment)`); break; }
       case 'opens': S.sel = id; S.selType = 'session'; renderDrawer(); if (S.view === 'consult') renderConsult(); break;
       case 'logsession': openLogModal(S.sessions.find((x) => x.id === id)); break;
       case 'sdone': { const s = S.sessions.find((x) => x.id === id); el.disabled = true; await logSession(s); break; }
