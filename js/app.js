@@ -629,7 +629,7 @@ function renderDrawer() {
 function stepHTML(x, current) {
   const isDone = !!x.done_at;
   const editing = S.editingDate === x.id;
-  const src = x.kind === 'dated' ? `${x.offset_days >= 0 ? '+' : ''}${x.offset_days}d from ${x.anchor === 'S1' ? 'Stage 1' : x.offset_days > 0 && auditOf(x.audit_id)?.stage2_end ? 'Stage 2 end' : 'Stage 2'}` : 'Tick when done';
+  const src = x.kind === 'dated' ? `${x.offset_days >= 0 ? '+' : ''}${x.offset_days}d from ${x.anchor === 'S1' ? 'Stage 1' : x.offset_days > 0 && S.audits.find((a) => a.id === x.audit_id)?.stage2_end ? 'Stage 2 end' : 'Stage 2'}` : 'Tick when done';
   let date = '';
   if (x.kind === 'dated') {
     date = editing
