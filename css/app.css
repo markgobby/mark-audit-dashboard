@@ -711,3 +711,11 @@ body.locked { position: fixed; left: 0; right: 0; width: 100%; overflow: hidden;
   .wx-cap { grid-template-columns: repeat(4, 1fr); }
   .modal.modal-wide { max-width: none; }
 }
+
+/* v2.5 one-off: Add missing hours pop-up (remove with the backfill code in app.js) */
+.bf-intro { margin: 0 0 8px; }
+.bf-row { display: grid; grid-template-columns: 1fr 84px auto; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.bf-txt b, .bf-txt > span { display: block; }
+.bf-txt .co-badge { display: inline-block; }
+.bf-row input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.bf-row .opt { flex: none; padding: 9px 10px; white-space: nowrap; }

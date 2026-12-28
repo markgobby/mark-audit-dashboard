@@ -1,5 +1,5 @@
 # Project Master · Mark's Audit Dashboard
-_Single source of truth and handover. Last updated 18 Dec 2026 (v2: consulting + workload)._
+_Single source of truth and handover. Last updated 28 Dec 2026 (v2.5: hours fix + backfill pop-up)._
 
 ## Purpose
 One place for Mark Gobby (Health Quality Partnership) to track every audit he works on across two companies, so nothing slips.
@@ -53,7 +53,14 @@ Heads-up: 14 days before an audit's first action (per company).
 - **Overview:** metrics (overdue, this week h/cap, today, to invoice, audit money), 8-week load vs capacity chart, this-week list, combined calendar with each day split: audits left (navy tint), consulting right (purple tint), A/C badges, Stage 2 yellow on the audit half, days off hatched.
 - **Backup before v2:** /mnt/project-files/backups/mark-dashboard-v1.1-2026-12-18.zip (DB had no audits or sessions at the time).
 
+## v2.5 (28 Dec): hours fix + backfill pop-up
+- **Bug:** with an audit open, ticking an action from All actions put two "Time taken" boxes on screen and Mark done read the empty one, so typed hours were rejected. Now each Mark done button reads the box beside it. Session "Log time" had the same clash and got the same fix.
+- **Backfill pop-up (one-off):** on load, lists dated actions marked done with no hours. Hours save to the action; Not needed is remembered in that browser (`mg_backfill_done`). Remind me later closes it until next load. Skipped in demo mode.
+- When every row is handled it adds one Implemented feedback row starting `HOURS-BACKFILL-COMPLETE` and never shows again. Don't add that row by hand: Michael's Claude watches for it.
+- **Backup before v2.5:** /mnt/project-files/backups/mark-dashboard-pre-v2.5-2026-12-28.zip (commit 9584f5c).
+
 ## Open items (confirm with Mark)
+- Remove backfill pop-up once HOURS-BACKFILL-COMPLETE exists (app.js `startBackfill` block and its call in `loadData`, `.bf-` styles in app.css).
 0. Enter starting guesses for audit tasks (Settings → Est. column) so the workload chart counts audit work from day one.
 1. Sketch role ticks I wasn't sure of: Stage 1 = Lead only? Draft reports = Lead and Support both? (Draft row was heavily scribbled.)
 2. Tech Reviewer: every task on the sketch is X for TR and the TR row was crossed out. Added a placeholder "Technical review" at +10 from Stage 2 so TR audits have a date. Confirm the real offset or remove it.
