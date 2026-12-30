@@ -118,7 +118,6 @@ async function loadData() {
     S.companies.sort((a, b) => a.sort - b.sort);
     applyCompanyColours();
     renderShell();
-    startBackfill();
   } catch (e) {
     console.error(e);
     app.innerHTML = `<div class="login"><div class="login-card"><img src="assets/logo.png" alt="Mark Gobby"><p>Couldn't load your data: ${esc(e.message)}</p><button class="btn-primary" onclick="location.reload()">Retry</button></div></div>`;
@@ -1798,61 +1797,6 @@ function openTimeModal(x) {
     <div class="modal-body"><div class="field"><label>${e.days > 1 ? `Total time over ${e.days} days (hours)` : 'Time taken (hours)'}</label><input type="number" step="0.25" min="0" id="donetime-modal" data-donetime placeholder="${e.min ? toHrs(e.min) : 'e.g. 1.5'}"></div>
     <p class="muted small">${esc(a.audit_no)} · ${esc(estLabel(e))}</p></div>
     <div class="modal-foot"><button class="btn" data-a="skipdone" data-id="${x.id}">Skip time</button><button class="btn btn-green" data-a="done" data-id="${x.id}">✓ Mark done</button></div>`);
-}
-
-/* ---------- One-off (v2.5): add hours lost to the "Time taken" bug. Remove once the HOURS-BACKFILL-COMPLETE feedback row exists. ---------- */
-const BF_KEY = 'mg_backfill_done', BF_MARK = 'HOURS-BACKFILL-COMPLETE';
-const bfHandled = () => { try { return JSON.parse(localStorage.getItem(BF_KEY)) || {}; } catch { return {}; } }; // { action id: minutes added, or null if not needed }
-const bfRows = () => { const h = bfHandled(); return S.actions.filter((x) => x.kind === 'dated' && x.done_at && x.time_min == null && !(x.id in h)).sort((a, b) => a.done_at.localeCompare(b.done_at)); };
-async function startBackfill() {
-  if (db.DEMO || $('#modal-root').innerHTML || S.feedback.some((f) => f.body.startsWith(BF_MARK))) return;
-  if (bfRows().length) return openBackfill();
-  // Everything was handled last time but the completion row didn't save: try it again.
-  if (Object.keys(bfHandled()).length) try { await finishBackfill(); } catch (e) { console.error(e); }
-}
-async function finishBackfill() {
-  const v = Object.values(bfHandled()), added = v.filter((m) => m != null), skipped = v.length - added.length;
-  const summary = `${added.length} hours added (${toHrs(added.reduce((n, m) => n + m, 0))} h total), ${skipped} not needed`;
-  const [row] = await db.insert('feedback', { body: `${BF_MARK}: ${summary}`, area: 'System', kind: 'Change', priority: 'Low', author: 'System', status: 'implemented' });
-  S.feedback.push(row); localStorage.removeItem(BF_KEY);
-}
-function openBackfill() {
-  const rows = bfRows();
-  modal(`<div class="modal-head"><h2>Add missing hours</h2><button class="icon-btn" data-a="closemodal" aria-label="Remind me later">✕</button></div>
-    <div class="modal-body"><p class="bf-intro">A bug stopped hours saving when you ticked an action from the list. It's fixed now. These actions were marked done without hours. Add the time each took so your estimates and totals are right, or tap Not needed if no time was spent.</p>
-    ${rows.map((x) => { const a = S.audits.find((r) => r.id === x.audit_id), c = co(a?.company_id); return `<div class="bf-row" data-bf="${x.id}">
-      <div class="bf-txt"><b>${esc(x.name)}</b><span class="muted small"><span class="co-badge" style="--c:${c.colour}">${esc(c.code)}</span> ${esc(a?.audit_no)} · Done ${fmt(x.done_at.slice(0, 10))}</span></div>
-      <input type="number" step="0.25" min="0" inputmode="decimal" placeholder="Hours" aria-label="Hours for ${esc(x.name)}, audit ${esc(a?.audit_no)}">
-      <button type="button" class="opt" aria-pressed="false">Not needed</button></div>`; }).join('')}
-    <div class="form-err" id="bf-err"></div></div>
-    <div class="modal-foot"><button class="btn" data-a="closemodal">Remind me later</button><button class="btn btn-green" id="bf-save">Save</button></div>`);
-  document.querySelectorAll('.bf-row').forEach((r) => {
-    const inp = $('input', r), b = $('.opt', r);
-    const set = (on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
-    b.onclick = () => { set(!b.classList.contains('on')); inp.value = ''; };
-    inp.oninput = () => set(false);
-  });
-  $('#bf-save').onclick = saveBackfill;
-}
-async function saveBackfill() {
-  const err = $('#bf-err'), btn = $('#bf-save'); err.textContent = '';
-  const picks = [...document.querySelectorAll('.bf-row')].map((r) => ({ id: r.dataset.bf, na: $('.opt', r).classList.contains('on'), inp: $('input', r) }));
-  const bad = picks.find((p) => !p.na && (p.inp.validity.badInput || toMin(p.inp.value) < 0));
-  if (bad) { err.textContent = 'Hours need to be a number, e.g. 1.5.'; return bad.inp.focus(); }
-  const todo = picks.filter((p) => p.na || toMin(p.inp.value) != null);
-  if (!todo.length) return (err.textContent = 'Add hours or tap Not needed on at least one action.');
-  btn.disabled = true;
-  try {
-    for (const p of todo) {
-      const x = S.actions.find((r) => r.id === p.id), m = p.na ? null : toMin(p.inp.value);
-      Object.assign(x, await db.update('actions', x.id, { time_min: m, time_skipped: p.na }));
-      localStorage.setItem(BF_KEY, JSON.stringify({ ...bfHandled(), [x.id]: m }));
-    }
-    const left = bfRows().length;
-    if (!left) await finishBackfill();
-    refresh();
-    if (left) { openBackfill(); toast(`Saved. ${left} still to go`); } else { closeModal(); toast('All hours up to date. Thanks!'); }
-  } catch (ex) { err.textContent = `Couldn't save: ${ex.message}`; btn.disabled = false; }
 }
 
 function openNewSession(existing) {
